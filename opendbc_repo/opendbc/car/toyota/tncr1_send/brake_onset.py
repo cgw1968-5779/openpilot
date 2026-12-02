@@ -69,7 +69,13 @@ URGENT_T_RAMP = 0.1  # s
 LEAD_URGENT_A = -1.2      # m/s^2: lead decel (aLeadK); was -1.5
 LEAD_URGENT_REQ = -0.3    # m/s^2: our request is braking; was -2.0
 LEAD_URGENT_T_BP = [0.0, 0.1, 0.4]  # s
-LEAD_URGENT_J = [1.0, 1.0, 4.0]     # m/s^3
+# dppb (Corolla Altis), owner 2026-12-02 on 17:26:22 (route 000001f4: the lead braked -2.7 to a stop from 20 m at 28 km/h):
+# "a mid brake as firm as -2.5 does not matter; the first brake must always be on the soft side and then reach the
+# firmer brake smoothly". With the lead's real decel seen earlier (radar_match.settled_track) the request went from -1.0
+# to -2.0 in 0.4 s and this template passed it at up to 3.3 m/s^3 (the car 3.5). The owner's own builds are 1.5-3: the
+# template now ends at 2.5 m/s^3 (the first 0.1 s unchanged at 1.0). A plan beyond HARD_BRAKE_ACCEL and the urgent
+# brake switch still go out as they are.
+LEAD_URGENT_J = [1.0, 1.0, 2.5]     # m/s^3 (4.0 until 2026-12-02)
 
 
 # Creep-follow gas release, with the creep-follow stop (see

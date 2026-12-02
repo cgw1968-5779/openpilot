@@ -206,16 +206,18 @@ def _onset_profile(lead, request=-2.5, v_ego=50 / 3.6, t_engaged=None, secs=1.2)
 
 
 def test_lead_urgent_follows_the_manual_template():
-  # tncr 10-15: lead braking hard + request <= -2.0: light 0.1 s, then a linear build to 4 m/s^3 by 0.4 s
+  # tncr 10-15: lead braking hard + request <= -2.0: light 0.1 s, then a linear build by 0.4 s - to 4 m/s^3 until
+  # 2026-12-02, dppb now 2.5 (owner: the first brake soft, then reach the firmer brake smoothly)
   from types import SimpleNamespace as NS
   out, sh = _onset_profile(NS(status=True, aLeadK=-2.3))
   assert sh.lead_urgent
   assert -0.12 <= out[9] <= -0.08          # 0.1 s: a light touch (-0.1)
-  assert -0.75 <= out[29] <= -0.45         # 0.3 s
-  assert out[69] <= -1.9                   # -2 by ~0.7 s (the owner's urgent manual stops: 0.3-0.6 s)
+  assert -0.45 <= out[29] <= -0.35         # 0.3 s
+  assert -1.45 <= out[69] <= -1.30         # 0.7 s
+  assert out[99] <= -1.95                  # -2 by ~1.0 s against a step request (17:26:22 replay: 0.09 s later than before)
   steps = [b - a for a, b in zip(out, out[1:], strict=False)]
   assert all(s2 <= s1 + 1e-9 for s1, s2 in zip(steps[:40], steps[1:41], strict=False))  # the build only speeds up (linear jerk ramp)
-  assert min(steps) >= -4.0 * 0.01 - 1e-9  # never past the stock jerk
+  assert min(steps) >= -2.5 * 0.01 - 1e-9  # never past the template's end rate
 
 
 def test_ordinary_lead_keeps_the_soft_onset():
