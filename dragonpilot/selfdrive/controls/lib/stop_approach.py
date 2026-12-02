@@ -187,6 +187,16 @@ SLOPE_ENV_A = [-0.32, -0.50, -0.75, -0.95, -1.25, -1.50, -1.80, -2.30, -2.60]
 # and every one of them ends farther back (1.56 -> 2.48, 2.06 -> 2.38, 2.62 -> 2.98, 3.13 -> 3.25, 0.30 -> 0.63 m).
 SLOPE_ENV_HARD_A = [-0.32, -0.50, -0.80, -1.10, -1.60, -2.10, -2.50, -3.10, -3.10]
 SLOPE_K_HARD = 1.5
+# owner 2026-12-02 night ("push it up first, let me see - whether the build rate feels rough and whether going to -3.1
+# brakes too early; the simulations tend to end up stopping too early"): a ROAD TRIAL. While the stop is short
+# (k_raw from SLOPE_FRONT_K[0], full at [1]) and the car is still above the end (SLOPE_FRONT_V), what is missing is put
+# into the middle SLOPE_FRONT x over, up to the bound (-3.1 when hard), and that part may build at up to
+# SLOPE_J_BUILD_HARD once the request is already firm (the first touch as soft as ever). A stop that fits is unchanged.
+SLOPE_FRONT_K = [1.3, 1.6]
+SLOPE_FRONT = [1.0, 2.0]
+SLOPE_FRONT_V = [12.0 / 3.6, 16.0 / 3.6]   # m/s: faded in above the end
+SLOPE_J_BUILD_HARD_A = [0.0, 0.5, 1.0, 2.0]  # m/s^2 already asked
+SLOPE_J_BUILD_HARD = [0.8, 1.2, 1.5, 2.5]    # m/s^3 while front-loading
 SLOPE_A_MAX = -3.1      # m/s^2: firmest request of the slope (beyond it: the urgent rule / the MPC); -2.6 until 2026-12-02
 SLOPE_J_BUILD_A = [0.0, 0.5, 1.0]   # m/s^2 already asked
 SLOPE_J_BUILD = [0.8, 1.2, 1.5]     # m/s^3: the build - soft at the first touch, then steady
@@ -338,6 +348,8 @@ class StopApproach:
       # the scale itself moves slowly: a heavy part is taken back gradually and a light part is brought up to meet it
       self.k_f = k if self.k_f is None else self.k_f + (k - self.k_f) * min(self.dt / max(SLOPE_K_TAU, self.dt), 1.0)
       k = self.k_f
+      front = (float(np.interp(k_raw, SLOPE_FRONT_K, SLOPE_FRONT)) - 1.0) * float(np.interp(v_ego, SLOPE_FRONT_V, [0.0, 1.0])) if k > 1.0 else 0.0
+      k = 1.0 + (k - 1.0) * (1.0 + front) if front > 0.0 else k
       w = float(np.interp(v_ego, SLOPE_W_V if k > 1.0 else SLOPE_W_V_LIGHT, [0.0, 1.0]))  # firmer: never in the last km/h
       # a stop that is really short (the room a third less than the slope needs) may use the hard bound - a late cut-in
       # or a late engagement is not a comfort stop
@@ -347,7 +359,8 @@ class StopApproach:
         self.eased = True              # the end has begun
       if self.eased and k_raw < SLOPE_K_REFIRM:
         target = max(target, self.a)   # from here the request only eases
-      out = self._step(target, SLOPE_J_EASE, float(np.interp(-self.a, SLOPE_J_BUILD_A, SLOPE_J_BUILD)))
+      j_build = float(np.interp(-self.a, SLOPE_J_BUILD_HARD_A, SLOPE_J_BUILD_HARD)) if front > 0.0 else float(np.interp(-self.a, SLOPE_J_BUILD_A, SLOPE_J_BUILD))
+      out = self._step(target, SLOPE_J_EASE, j_build)
     elif self.phase == 'wait':
       if exp and a_ego is not None and a_ego < -(need + WAIT_FB_MARGIN):
         self.wait_a = min(self.wait_a + WAIT_FB_RATE * self.dt, 0.0)

@@ -362,7 +362,9 @@ def test_altis_slope_mid_may_reach_2_6_but_builds_softly():
   o = np.array(outs)
   assert o.min() >= _sa.SLOPE_A_MAX - 1e-9 and o.min() < -2.3                  # deeper than the plain slope, never past SLOPE_A_MAX (-3.1 since 12-02)
   step = -np.diff(o)
-  assert step.max() <= max(_sa.SLOPE_J_BUILD) * sa.dt + 1e-9                    # built at the jerk limit, no step
+  assert step.max() <= max(_sa.SLOPE_J_BUILD_HARD) * sa.dt + 1e-9               # built at the jerk limit (2.5 while front-loading, 12-02 road trial), no step
+  i1 = int(np.argmax(o <= -1.0))
+  assert np.all(step[:i1] <= max(_sa.SLOPE_J_BUILD) * sa.dt + 1e-9)             # up to -1.0 exactly as soft as before
   first = step[(o[:-1] > -0.5) & (step > 0)]
   assert len(first) and first.max() <= 1.2 * sa.dt + 1e-9                       # the first touch softer still
 
