@@ -29,6 +29,21 @@ ACCEL_MIN at once. The send side passes this brake as is while the switch is on 
 opendbc toyota/urgent_switch.py) so the car gets the designed build, not the lead-urgent onset template (<= 4 m/s^3).
 Counterfactual f8 00:39 (cf_soft4.py): min gap 4.89 -> 3.54 m; 14:17 (point mass): car peak -3.49 -> -2.69, speed
 lost 28 -> 16 km/h.
+
+dppb (Corolla Altis), owner 2026-12-02 ("a too urgent first brake"; "the safety numbers were worked out with the
+Cross's brake response, they do not apply: the Altis is light and gets an effective brake without a heavy request. I
+want it lighter"). Route 000001f1 12-01 20:41:37: 56.6 km/h, lead 25.1 m (1.6 s) at 44.5 km/h, aLeadK -1.76 -> regime
+on at need 2.14; the request went -0.5 -> -3.5 in 0.5 s (need 2.68 >= NEED_FULL) and stayed there 0.7 s, the car
+reached -4.45 and lost 57 -> 29 km/h in 2.5 s while the lead only slowed to 35 km/h (min gap 19.5 m). The Altis gives
+MORE than it is asked (speed fit of that event: gain 1.15, dead time 0.25 s, lag 0.15 s; the Cross model was 1.0 /
+0.15 / 0.25), so on this car 1.2 x need was really ~1.4 x need. Now: K_NEED 1.2 -> 1.0 (the car's own gain is the
+margin), NEED_FULL 2.5 -> 3.5 (with K_NEED 1.0 the request reaches ACCEL_MIN there by itself - no jump; a jump at 3.0
+would bite again, since the need hovers at 3.0-3.2 once the brake is lighter), J_NEED_V 6..15 -> 3..6 m/s^3.
+Closed-loop replay of this class on the recorded lead tracks with the Altis plant (claude_work/dppb_1202/cl.py, v3.py):
+12-01 20:41 request peak -3.50 -> -3.15, car peak -4.0 -> -3.5, request build -8.7 -> -5.5 m/s^3, min gap 19.0 ->
+18.0 m (the planner alone: car -3.1, 17.0 m); f8 00:39 min gap 9.1 -> 7.3 m (the planner alone 6.1 m; with a car that
+gave only 1.0 x: 4.1 -> 2.2 m). 12-02 14:43 (40.6 km/h onto a stopped lead 27 m ahead after the driver's gas, need
+3.2-3.6): still ACCEL_MIN, as needed.
 """
 
 from opendbc.car.interfaces import ACCEL_MIN
@@ -38,9 +53,9 @@ import numpy as np
 SOFT_T = 0.1            # s
 SOFT_J = 3.0            # m/s^3 (-0.3 in the first 0.1 s)
 J_NEED_BP = [1.5, 2.5]  # m/s^2 need
-J_NEED_V = [6.0, 15.0]  # m/s^3 build after the soft start
-K_NEED = 1.2            # brake this x the need ...
-NEED_FULL = 2.5         # m/s^2 ... and the full ACCEL_MIN from this need
+J_NEED_V = [3.0, 6.0]   # m/s^3 build after the soft start (dppb 12-02: 6..15)
+K_NEED = 1.0            # brake this x the need ... (dppb 12-02: 1.2; the Altis itself gives ~1.15 x the request)
+NEED_FULL = 3.5         # m/s^2 ... and the full ACCEL_MIN from this need (dppb 12-02: 2.5; = no jump at K_NEED 1.0)
 J_EASE = 2.0            # m/s^3 while the need falls
 J_HANDBACK = 2.0        # m/s^3
 

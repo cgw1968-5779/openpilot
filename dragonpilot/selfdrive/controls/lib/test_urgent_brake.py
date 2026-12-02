@@ -15,8 +15,16 @@ def test_f8_0039_switches_to_full_brake_at_once():
   ub = U.UrgentBrake(DT)
   first = ub.update(57.6 * KPH, lead(27.4, 45.6, -2.54), -2.07, False)
   assert ub.active and first > U.ACCEL_MIN                          # soft start first (owner: every brake starts soft)
-  outs = [ub.update(57.6 * KPH, lead(27.4, 45.6, -2.54), -2.07, False) for _ in range(3)]
-  assert outs[-1] == U.ACCEL_MIN                                    # need >= NEED_FULL: the maximum within 0.2 s
+  outs = [first] + [ub.update(57.6 * KPH, lead(27.4, 45.6, -2.54), -2.07, False) for _ in range(20)]
+  need = ub.switch.need
+  assert 2.5 < need < 3.0
+  assert abs(outs[-1] + U.K_NEED * need) < 1e-6                     # dppb 12-02: settles at the need, not the maximum
+  steps = [outs[i] - outs[i + 1] for i in range(len(outs) - 1)]
+  assert max(steps) <= U.J_NEED_V[-1] * DT + 1e-9                   # built at <= J(need), no jump
+  # a need of NEED_FULL or more is the maximum
+  ub = U.UrgentBrake(DT)
+  outs = [ub.update(57.6 * KPH, lead(20.0, 30.0, -4.0), -2.07, False) for _ in range(20)]
+  assert ub.switch.need >= U.NEED_FULL and outs[-1] == U.ACCEL_MIN
 
 
 def test_normal_following_and_a_firm_lead_brake_do_not_switch():
@@ -44,8 +52,10 @@ def test_off_and_smooth_handback():
   ub = U.UrgentBrake(DT)
   for _ in range(4):
     ub.update(57.6 * KPH, lead(27.4, 45.6, -2.54), -2.07, False)
+  a_on = ub.a
+  assert a_on < -2.07
   out = ub.update(30 * KPH, lead(30.0, 30, 0.0), -1.0, False)     # need gone -> hand back at J_HANDBACK
-  assert not ub.active and abs(out - (U.ACCEL_MIN + U.J_HANDBACK * DT)) < 1e-9
+  assert not ub.active and abs(out - (a_on + U.J_HANDBACK * DT)) < 1e-9
   for _ in range(100):
     out = ub.update(30 * KPH, lead(30.0, 30, 0.0), -1.0, False)
   assert out == -1.0
@@ -83,7 +93,7 @@ def test_cut_in_skips_the_soft_start():
 
 def test_fe_1417_cut_in_lead_slowing_brakes_in_proportion():
   # route fe 14:17:20.5: 101 km/h, 43.8 m (1.56 s), lead 94 km/h, aLeadK -1.93 -> regime on, need ~1.9:
-  # soft start, then ~1.2 x need (about -2.3), not the full -3.5
+  # soft start, then K_NEED x need, not the full -3.5
   ub = U.UrgentBrake(DT)
   ld = lead(43.8, 94.1, -1.93)
   outs = [ub.update(100.8 * KPH, ld, -0.21, False) for _ in range(20)]
@@ -91,10 +101,10 @@ def test_fe_1417_cut_in_lead_slowing_brakes_in_proportion():
   assert outs[1] >= -0.21 - 2 * U.SOFT_J * DT - 1e-9                # first 0.1 s soft
   need = ub.switch.need
   assert 1.7 < need < 2.2
-  assert abs(outs[-1] + U.K_NEED * need) < 0.05                    # settles at 1.2 x need
+  assert abs(outs[-1] + U.K_NEED * need) < 0.05                    # settles at K_NEED x need
   assert min(outs) > U.ACCEL_MIN + 0.5
   steps = [outs[i] - outs[i + 1] for i in range(len(outs) - 1)]
-  assert max(steps) <= 15.0 * DT + 1e-9                           # built at <= J(need)
+  assert max(steps) <= U.J_NEED_V[-1] * DT + 1e-9                 # built at <= J(need)
 
 
 def test_need_falling_eases_off():
