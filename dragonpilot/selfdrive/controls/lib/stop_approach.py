@@ -180,9 +180,14 @@ SLOPE_LAG = 0.15        # s of travel before a change is felt
 # made up where he makes it up - a firmer middle that is then eased all the way - not by a heavy brake at 10 km/h.
 SLOPE_ENV_V = [0.0, 1.0 / 3.6, 2.0 / 3.6, 3.0 / 3.6, 5.0 / 3.6, 8.0 / 3.6, 12.0 / 3.6, 20.0 / 3.6, 30.0 / 3.6]
 SLOPE_ENV_A = [-0.32, -0.50, -0.75, -0.95, -1.25, -1.50, -1.80, -2.30, -2.60]
-SLOPE_ENV_HARD_A = [-0.32, -0.50, -0.80, -1.10, -1.60, -2.10, -2.50, -2.60, -2.60]
+# owner 2026-12-02 ("raise the mid brake to -3.1, with the same soft first brake and a smooth build"; "a mid that is firm
+# enough lengthens the stop distance to the lead"): the hard bound opens to -3.1 from 20 km/h up (-2.6 until then). Only
+# the depth: the build rate (SLOPE_J_BUILD) and everything from 12 km/h down are as they were. 90 recorded late starts
+# behind a standing car (stopdb, closed loop): 79 identical; the 11 short ones ask -2.55..-2.89 instead of -2.49..-2.65
+# and every one of them ends farther back (1.56 -> 2.48, 2.06 -> 2.38, 2.62 -> 2.98, 3.13 -> 3.25, 0.30 -> 0.63 m).
+SLOPE_ENV_HARD_A = [-0.32, -0.50, -0.80, -1.10, -1.60, -2.10, -2.50, -3.10, -3.10]
 SLOPE_K_HARD = 1.5
-SLOPE_A_MAX = -2.6      # m/s^2: firmest request of the slope (beyond it: the urgent rule / the MPC)
+SLOPE_A_MAX = -3.1      # m/s^2: firmest request of the slope (beyond it: the urgent rule / the MPC); -2.6 until 2026-12-02
 SLOPE_J_BUILD_A = [0.0, 0.5, 1.0]   # m/s^2 already asked
 SLOPE_J_BUILD = [0.8, 1.2, 1.5]     # m/s^3: the build - soft at the first touch, then steady
 SLOPE_J_EASE = 1.35     # m/s^3: easing (the owner's own release rate; 2.0 let -2.1 fall to -0.7 in 1 s)

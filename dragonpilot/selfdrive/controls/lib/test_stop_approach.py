@@ -360,7 +360,7 @@ def test_altis_slope_mid_may_reach_2_6_but_builds_softly():
     if v < 20.0 / 3.6:
       break
   o = np.array(outs)
-  assert o.min() >= _sa.SLOPE_A_MAX - 1e-9 and o.min() < -2.3                  # deeper than the plain slope, never past -2.6
+  assert o.min() >= _sa.SLOPE_A_MAX - 1e-9 and o.min() < -2.3                  # deeper than the plain slope, never past SLOPE_A_MAX (-3.1 since 12-02)
   step = -np.diff(o)
   assert step.max() <= max(_sa.SLOPE_J_BUILD) * sa.dt + 1e-9                    # built at the jerk limit, no step
   first = step[(o[:-1] > -0.5) & (step > 0)]
