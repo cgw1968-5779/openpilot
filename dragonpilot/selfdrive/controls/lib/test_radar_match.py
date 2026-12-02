@@ -125,3 +125,45 @@ def test_a_point_younger_than_over_age_is_still_stock():
   n = int(round(OVER_AGE / DT_MDL))
   out = [g.update(0.0, point.get_RadarState(), tracks, 0.9, None)['radarTrackId'] for _ in range(n + 3)]
   assert out[:n - 1] == [2] * (n - 1) and out[-1] == 1
+
+
+class Kt(Tr):
+  """a track with its filter state: cnt frames old, acceleration a"""
+  def __init__(self, tid, d, vl, a, cnt, y=0.0):
+    super().__init__(tid, d, vl, y)
+    self.aLeadK, self.cnt = a, cnt
+
+  def get_RadarState(self, prob=0.0):
+    return dict(super().get_RadarState(prob), aLeadK=self.aLeadK)
+
+
+def test_newborn_track_on_the_lead_reports_the_settled_track_beside_it():
+  # route 1f4 17:26:22, 8.13 s: newborn 3291 (9 frames, -0.97) chosen; 3230 (163 frames, -2.48) 0.2 m / 0.2 km/h from it;
+  # 3229 (163 frames) on the same car reads 6.4 km/h faster - not the same speed, not used
+  from dragonpilot.selfdrive.controls.lib.radar_match import settled_track
+  tracks = {3229: Kt(3229, 16.7, 19.3 / 3.6, -0.70, 163, 0.1), 3230: Kt(3230, 16.0, 12.7 / 3.6, -2.48, 163, 0.4),
+            3291: Kt(3291, 16.2, 12.9 / 3.6, -0.97, 9, 0.4)}
+  out = settled_track(tracks[3291].get_RadarState(0.99), tracks)
+  assert out['radarTrackId'] == 3230 and out['aLeadK'] == -2.48 and out['modelProb'] == 0.99
+  g = LeadJumpGuard(DT_MDL)                                  # and through the hook
+  assert g.update(27.0 / 3.6, tracks[3291].get_RadarState(0.99), tracks, 0.99)['radarTrackId'] == 3230
+
+
+def test_settled_track_is_stock_everywhere_else():
+  from dragonpilot.selfdrive.controls.lib.radar_match import settled_track, SETTLE_N, SAME_D, SAME_Y, SAME_V
+  new = Kt(2, 16.2, 3.6, -0.97, 9)
+
+  def used(other, lead=None):
+    tracks = {1: other, 2: new}
+    return settled_track(lead or new.get_RadarState(0.9), tracks)['radarTrackId']
+  assert used(Kt(1, 16.0, 3.5, -2.5, SETTLE_N)) == 1
+  assert used(Kt(1, 16.0, 3.5, -2.5, SETTLE_N - 1)) == 2             # the other one is not settled either
+  assert used(Kt(1, 16.2 + SAME_D + 0.1, 3.5, -2.5, 100)) == 2       # another place
+  assert used(Kt(1, 16.0, 3.5, -2.5, 100, y=SAME_Y + 0.1)) == 2      # beside it
+  assert used(Kt(1, 16.0, 3.6 - SAME_V - 0.1, -2.5, 100)) == 2       # another speed
+  assert used(Kt(1, 16.0, 3.5, -0.5, 100)) == 2                      # the settled track brakes less: nothing to add
+  assert used(Kt(1, 16.0, 3.5, +1.5, 100)) == 2                      # a lead pulling away / a launch: stock
+  old = Kt(2, 16.2, 3.6, -0.97, SETTLE_N)
+  assert settled_track(old.get_RadarState(0.9), {1: Kt(1, 16.0, 3.5, -2.5, 100), 2: old})['radarTrackId'] == 2   # a settled lead is stock
+  assert settled_track(vision(16.2, 3.6), {1: Kt(1, 16.0, 3.5, -2.5, 100)})['radarTrackId'] == -1               # the camera's own lead
+  assert settled_track({'status': False}, {})['status'] is False
