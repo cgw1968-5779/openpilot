@@ -25,11 +25,11 @@ DT_MDL = 0.05
 
 
 class Tr:
-  def __init__(self, tid, d, vl):
-    self.tid, self.dRel, self.vLead = tid, d, vl
+  def __init__(self, tid, d, vl, y=0.0):
+    self.tid, self.dRel, self.vLead, self.yRel = tid, d, vl, y
 
   def get_RadarState(self, prob=0.0):
-    return {'status': True, 'radar': True, 'radarTrackId': self.tid, 'dRel': self.dRel, 'vLead': self.vLead}
+    return {'status': True, 'radar': True, 'radarTrackId': self.tid, 'dRel': self.dRel, 'vLead': self.vLead, 'modelProb': prob}
 
 
 def vision(d, vl):
@@ -73,3 +73,55 @@ def test_stock_everywhere_else():
   g = LeadJumpGuard(DT_MDL)                                      # the lead's track is gone: stock
   g.update(8.0, car.get_RadarState(), tracks, 0.9)
   assert g.update(8.0, stopped.get_RadarState(), {2: stopped}, 0.9)['radarTrackId'] == 2
+
+
+def over_run(point_y=-0.2, point_first=11.6, lead_first=22.0, point_v=0.0, prob=0.9, point_from=None, frames=120):
+  """route 1f4 17:23: ego 25 -> 5 km/h behind a slowing lead; a road-surface point appears between; returns the ids used"""
+  g = LeadJumpGuard(DT_MDL)
+  v, x_ego, x_lead, v_lead = 25 / 3.6, 0.0, lead_first, 12 / 3.6
+  x_point, out, used = None, None, []
+  for i in range(frames):
+    v = max(v - 0.9 * DT_MDL, 1.0)
+    v_lead = max(v_lead - 0.5 * DT_MDL, 0.5)
+    x_ego, x_lead = x_ego + v * DT_MDL, x_lead + v_lead * DT_MDL
+    tracks = {2012: Tr(2012, x_lead - x_ego, v_lead, 0.1)}
+    if i >= 50:                                           # 2.5 s in: the point shows up, the lead is past it
+      x_point = x_ego + point_first if x_point is None else x_point + point_v * DT_MDL
+      y = point_y if point_from is None else max(point_y, point_from - 1.2 * (i - 50) * DT_MDL)
+      if x_point - x_ego > 0.8:
+        tracks[2082] = Tr(2082, x_point - x_ego, point_v, y)
+    # stock: the camera's lead matched to its track; below 4 m/s the closest track within 1 m of the path
+    pick = tracks[2012].get_RadarState(prob) if prob > 0.5 else {'status': False}
+    if 2082 in tracks and v < 4.0 and abs(tracks[2082].yRel) < 1.0:
+      pick = tracks[2082].get_RadarState()
+    out = g.update(v, pick, tracks, prob)
+    if 2082 in tracks and v < 4.0:
+      used.append(out.get('radarTrackId', -1))
+  return used
+
+
+def test_stationary_point_on_a_spot_the_lead_drove_over_is_not_the_lead():
+  used = over_run()
+  assert len(used) > 20 and set(used) == {2012}
+
+
+def test_driven_over_guard_is_stock_everywhere_else():
+  assert set(over_run(lead_first=45.0)) == {2082}        # the lead's track was never seen behind the spot
+  assert set(over_run(point_first=20.0)) == {2082}       # first seen far out: a real object
+  assert 2082 in over_run(point_v=1.5)                   # it moves
+  assert 2082 in over_run(point_from=1.6)                # it came in from the side (a person, a scooter)
+  assert set(over_run(prob=0.3)) == {2082}               # no camera lead
+  assert set(over_run(point_y=-0.7)) == {2012}              # anywhere under the lead that drove over it
+
+
+def test_a_point_younger_than_over_age_is_still_stock():
+  from dragonpilot.selfdrive.controls.lib.radar_match import DrivenOverGuard, OVER_AGE
+  g = DrivenOverGuard(DT_MDL)
+  car, point = Tr(1, 3.0, 4.0, 0.0), Tr(2, 6.0, 0.0, 0.0)
+  for _ in range(40):                                      # the car's track seen from behind the spot
+    car.dRel += 0.2
+    g.update(0.0, car.get_RadarState(0.9), {1: car}, 0.9, None)
+  tracks = {1: car, 2: point}
+  n = int(round(OVER_AGE / DT_MDL))
+  out = [g.update(0.0, point.get_RadarState(), tracks, 0.9, None)['radarTrackId'] for _ in range(n + 3)]
+  assert out[:n - 1] == [2] * (n - 1) and out[-1] == 1

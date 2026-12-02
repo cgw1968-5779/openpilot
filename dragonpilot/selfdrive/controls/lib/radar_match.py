@@ -27,6 +27,92 @@ def plausible_tracks(v_ego: float, lead, tracks: dict) -> dict:
 
 
 """
+dragonpilot (dppb; owner 2026-12-02): a stationary radar point on a spot the lead has just driven over is not a lead.
+
+Route 000001f4 17:23:13 (seg 5, 56.8-59.8 s): following a slowing car (track 2012, camera prob 1.0) to a red light at
+20 km/h. Radar track 2082 appeared 11.6 m ahead in our path (y -0.2 m) while the car we followed was 17.6 m ahead - a
+stationary return from the road surface the lead had driven over 2.5 s earlier (the camera shows an empty road). The
+moment v_ego fell below 4 m/s the stock low-speed override ("stop for stuff in front of you ... even without model
+confirmation": the closest track within 1 m of the path) made it leadOne at 5.6 m: the plan went -1.3 -> -3.0, the
+too-close correction added up to -3.46 at 5 km/h and the car stopped 1.0 m from the point, 10 m behind the real lead
+(owner: "braked too early, as if it had detected something; the end too strong"). 11-10..12-02 qlogs (1204 segments):
+27 such override leads in front of a camera-confirmed lead, 7 while engaged, two of them on 12-02.
+
+The override stays as stock. Only a track that is ALL of this is passed over, and only while the camera still confirms
+a lead (prob > 0.5) and that lead's own radar track is still there beyond the point:
+- it has been stationary (|v| < OVER_V) and at the same lateral place (drift < OVER_DRIFT) since it was first seen,
+  and that is at least OVER_AGE ago;
+- it was first seen close (<= OVER_FIRST_D) and already in the path (|y| < OVER_Y) - a road-surface return shows up
+  late and in place; a car or scooter is tracked from farther out or while it still moves, a person walks in sideways;
+- the lead's radar track has been seen BEHIND that spot (by OVER_MARGIN, within OVER_LAT of it sideways) and is now
+  beyond it (by OVER_GAP), and the point was first seen no later than OVER_T after the lead crossed it - what a car
+  has just driven over is not an obstacle, and there was no time for anything else to come to rest there.
+Anything else - no lead track history behind the spot, a point that moved, appeared from the side or far out, no
+camera lead - is stock.
+"""
+OVER_V = 1.0          # m/s
+OVER_DRIFT = 0.3      # m
+OVER_AGE = 0.5        # s
+OVER_FIRST_D = 13.0   # m
+OVER_Y = 1.0          # m
+OVER_MARGIN = 1.0     # m
+OVER_LAT = 1.0        # m
+OVER_GAP = 3.0        # m
+OVER_T = 5.0          # s
+OVER_HIST_T = 12.0    # s of track history kept
+
+
+class DrivenOverGuard:
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.t = 0.0
+    self.s = 0.0          # distance driven
+    self.seen = {}        # track id -> [t first seen, first dRel, first yRel, stationary and in place so far]
+    self.hist = {}        # track id -> [(t, position along the road, yRel)]
+
+  def _track(self, v_ego: float, tracks: dict) -> None:
+    self.t += self.dt
+    self.s += v_ego * self.dt
+    for k in [k for k in self.seen if k not in tracks]:
+      del self.seen[k], self.hist[k]
+    for k, c in tracks.items():
+      if k not in self.seen:
+        self.seen[k] = [self.t, c.dRel, c.yRel, True]
+        self.hist[k] = []
+      i = self.seen[k]
+      i[3] = i[3] and abs(c.vLead) < OVER_V and abs(c.yRel - i[2]) < OVER_DRIFT
+      h = self.hist[k]
+      h.append((self.t, self.s + c.dRel, c.yRel))
+      if h[0][0] < self.t - OVER_HIST_T:
+        del h[0]
+
+  def _crossed(self, lead_id: int, x: float, y: float, t_seen: float) -> bool:
+    """the lead's track was behind x and has crossed it within OVER_LAT of y, no more than OVER_T before t_seen"""
+    h = self.hist[lead_id]
+    if h[0][1] > x - OVER_MARGIN:
+      return False
+    t_cross, y_cross = next(((t, yl) for t, xl, yl in h if xl >= x), (None, None))
+    return t_cross is not None and abs(y_cross - y) <= OVER_LAT and t_seen - t_cross <= OVER_T
+
+  def update(self, v_ego: float, lead: dict, tracks: dict, lead_prob: float, prev: dict | None) -> dict:
+    self._track(v_ego, tracks)
+    tid = lead.get('radarTrackId', -1) if lead['status'] and lead.get('radar', False) else -1
+    if tid not in tracks or lead.get('modelProb', 1.0) > 0.0 or lead_prob <= 0.5:
+      return lead           # not the low-speed override's pick, or no camera lead
+    t_seen, d_first, y_first, still = self.seen[tid]
+    if not (still and self.t - t_seen >= OVER_AGE and d_first <= OVER_FIRST_D and abs(y_first) < OVER_Y):
+      return lead
+    c = tracks[tid]
+    x = self.s + c.dRel
+    # the lead we had first, then any other track that drove over the spot (the radar renumbers a car now and then)
+    had = prev.get('radarTrackId', -1) if prev is not None and prev['status'] and prev.get('radar', False) else -1
+    for k in [had] + sorted((k for k in tracks if k != had), key=lambda k: tracks[k].dRel):
+      if k in tracks and k != tid and tracks[k].dRel > c.dRel + OVER_GAP and self._crossed(k, x, c.yRel, t_seen):
+        return tracks[k].get_RadarState(lead_prob)
+    return lead
+
+
+"""
 dragonpilot (dppb; owner 2026-11-16): a sudden switch to a much SLOWER radar track BEHIND the radar lead we have must be
 seen for JUMP_T first.
 
@@ -55,8 +141,10 @@ class LeadJumpGuard:
     self.n_need = max(int(round(JUMP_T / dt)), 1)
     self.out = None
     self.cnt = 0
+    self.over = DrivenOverGuard(dt)
 
   def update(self, v_ego: float, lead: dict, tracks: dict, lead_prob: float) -> dict:
+    lead = self.over.update(v_ego, lead, tracks, lead_prob, self.out)
     prev, tid = self.out, (self.out or {}).get('radarTrackId', -1)
     if (prev is not None and prev['status'] and prev.get('radar', False) and tid in tracks and v_ego > JUMP_V_EGO and
         lead['status'] and lead.get('radar', False) and lead['radarTrackId'] != tid and
