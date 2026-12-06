@@ -62,7 +62,10 @@ import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 
-STOP_GAP = 3.2          # m: radar gap the plan aims at; the car ends ~0.2-0.4 m further back (Cross rule 3-3.5 m; owner manual 3.6-3.9 m)
+# 2026-12-06: 3.32 (was 3.2). With the brake's release hysteresis made up by the send side the car no longer rolls on
+# at the end, and the 22 recorded lead stops ended at a median of 3.33 m with 3 under 3.0 m; +0.12 m: median 3.42 m,
+# none under 3.0 m, 14 of 22 inside 3.25-3.75 m (Altis standard 3.5 m)
+STOP_GAP = 3.32         # m: radar gap the plan aims at; the car ends ~0.1-0.2 m further back (Cross rule 3-3.5 m; owner manual 3.6-3.9 m)
 LEAD_STOPPED_V = 1.0    # m/s: lead slower than this counts as stopped
 START_NEED = 1.8        # m/s^2: start braking once the needed decel (0.5 s ahead) reaches this (owner's manual: 1.7-1.75)
 URGENT_NEED = 2.8       # m/s^2: from here the MPC may brake harder than this target
@@ -79,7 +82,7 @@ END_ROOM = 1.0          # share of the end line's own distance (from END_V) the 
 # the Altis's delivery along the end line (delivered = GAIN x request - OFF; tncr1_send/delivery_trim.py's fit), for end_distance()
 END_DELIVER_V = [1.8 / 3.6, 4.5 / 3.6, 8.0 / 3.6, 12.5 / 3.6]
 END_DELIVER_GAIN = [0.94, 0.85, 0.84, 0.98]
-END_DELIVER_OFF = [0.09, 0.06, 0.08, 0.16]
+END_DELIVER_OFF = [0.05, 0.0, -0.08, 0.05]   # 2026-12-06: as SLOPE_DELIVER_OFF (was 0.09, 0.06, 0.08, 0.16)
 # the stopping controller's end line (tncr1_long/stopping_controller.py END_CURVE), so the release lands on it
 END_CURVE_V = [0.0, 1.0 / 3.6, 2.0 / 3.6, 3.0 / 3.6, 5.0 / 3.6, 8.0 / 3.6, 12.0 / 3.6]
 END_CURVE_A = [-0.32, -0.32, -0.32, -0.40, -0.60, -0.95, -1.35]  # 11-20: -0.32 held from 2 km/h (was -0.34/-0.42/-0.44/-0.48/-0.65)
@@ -166,7 +169,10 @@ SLOPE_A = [-0.32, -0.40, -0.52, -0.65, -0.85, -1.15, -1.40, -1.50, -1.50, -1.60]
 # for 1-2 s, the room ran out and the request had to be put back on (-0.55 -> -1.16 at 4.6 km/h, real -1.29 at 3 km/h).
 SLOPE_DELIVER_V = [1.8 / 3.6, 3.2 / 3.6, 4.0 / 3.6, 5.0 / 3.6, 8.0 / 3.6, 12.5 / 3.6, 20.0 / 3.6, 32.0 / 3.6, 52.0 / 3.6]
 SLOPE_DELIVER_GAIN = [0.94, 0.94, 0.90, 0.88, 0.84, 0.98, 1.10, 1.18, 1.17]
-SLOPE_DELIVER_OFF = [0.09, 0.05, 0.20, 0.32, 0.08, 0.16, 0.09, 0.06, 0.04]
+# 2026-12-06: the offsets at 1.8-12.5 km/h lost the share that was the brake's release hysteresis (was 0.09, 0.05, 0.20,
+# 0.32, 0.08, 0.16): the send side now makes that up (toyota tncr1_send/brake_onset.py REL_*), so the slope counts
+# with what the car gives after it (refit on 95 stops, claude_work/dppb_1206/pl3.py)
+SLOPE_DELIVER_OFF = [0.05, -0.06, -0.03, 0.02, -0.08, 0.05, 0.09, 0.06, 0.04]
 SLOPE_START = 0.90      # the stop begins once the room is down to the slope's own distance / this
 SLOPE_K = [0.3, 2.5]    # the slope is scaled within this (1.5 until 11-21: the depth is limited by SLOPE_A_MAX now)
 SLOPE_W_V = [1.0 / 3.6, 3.0 / 3.6]  # m/s: firmer scaling to 3 km/h, none below 1 - bounded by SLOPE_ENV at every speed

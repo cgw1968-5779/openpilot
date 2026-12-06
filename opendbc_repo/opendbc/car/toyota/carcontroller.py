@@ -308,6 +308,7 @@ class CarController(CarControllerBase):
                                                        relaxed=hud_control.leadDistanceBars == 3,
                                                        handover=not self.engage_close.active)  # tncr1 hook
           pcm_accel_cmd = self.delivery_trim.apply(pcm_accel_cmd, CS.out.vEgo, CS.out.standstill, CC.longActive)  # tncr1 hook
+          pcm_accel_cmd = self.brake_corrections.handover.release_ff(pcm_accel_cmd, CS.out.vEgo, not stopping and not fcw_alert and not max_brake)  # dragonpilot hook: brake release hysteresis
           pcm_accel_cmd = max(actuators.accel, self.params.ACCEL_MIN) if max_brake else pcm_accel_cmd  # dragonpilot hook: urgent brake as is, see above
           pcm_accel_cmd = end_force_cap(pcm_accel_cmd, actuators.accel, CS.out.vEgo, CS.out.standstill, self.accel, DT_CTRL * 3)  # tncr1 hook (dppb: release rate)
         else:

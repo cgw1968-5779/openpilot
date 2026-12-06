@@ -5,6 +5,8 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 import math
+from collections import deque
+
 import numpy as np
 
 ONSET_T_BP = [0.0, 0.15, 0.6]  # s
@@ -417,6 +419,29 @@ LOW_EXTRA_V_BP = [3.0 / 3.6, 4.0 / 3.6, 5.0 / 3.6, 6.5 / 3.6, 8.5 / 3.6]  # m/s
 # -0.73). The 10-14 km/h hand-over extra above is kept: there the car delivers 0.2 less than sent and lands on the
 # request (+0.03..+0.11). Altis (tnpb3) keeps 0.25.
 LOW_EXTRA = [0.0, 0.0, 0.0, 0.0, 0.0]  # m/s^2 (Altis: [0.0, 0.15, 0.25, 0.25, 0.0])
+# dppb 2026-12-06 (owner after the 12-03 16:51 / 12-06 10:55 bookmarks: "if the PCM does it, find the root way to overcome
+# it - stop adding layers that the PCM then overrides"). The Altis's brake has a release hysteresis: for about 3 s after
+# the command was firmer, the car gives LESS than the command by REL_K x (firmest command of the last REL_T s - the
+# command now), below ~13 km/h. Fitted on 95 recorded stops (claude_work/dppb_1206 fit5.py / pl3.py: K 0.23-0.26 in
+# every band from 1.6 to 9 km/h, no dead zone; decel rms at 3.5-6.5 km/h 0.205 -> 0.155). The old "the car gives
+# 0.2-0.3 less at 4-6 km/h" offsets were this in disguise: those speeds are always inside a release. The more the
+# middle was braked, the more is missing at the end: 10:55 sent -0.66 at 5 km/h, car -0.15; 16:51 sent -0.33, PCM brake
+# force 0, the car sped up 4.8 -> 5.8 km/h. The car rolls on, and the request has to be raised again at 3-4 km/h, where
+# the hysteresis has worn off: a bite (closed-loop sim of 22 recorded lead stops with the refitted plant: a re-firming
+# above 0.3 m/s^2 in 10 of 22).
+# So the command is made firmer by exactly what the hysteresis will take away: the DELIVERED decel is the request. The
+# sent number is firmer than the request, the car's decel is not. The stop slope's own delivery tables
+# (stop_approach.SLOPE_DELIVER_OFF / END_DELIVER_OFF) lost the same share in the same commit, so the plan counts with
+# what the car now gives. Sim, same 22 stops: re-firming above 0.3 in 1 of 22 (median 0.27 -> 0.11), stop distance
+# median 3.42 -> 3.33 m, 13 of 22 inside 3.25-3.75 (was 12); REL_K 0.15 / 0.30 against the plant's 0.23: 0 / 1 of 22.
+# 133 standing-lead starts: inside 3.25-3.75 m 31 -> 44 %, firming below 5 km/h 25 -> 11 %, 5th percentile 1.75 -> 2.25 m.
+REL_K = 0.23            # of the release
+REL_T = 3.0             # s
+REL_FREE = 0.0          # m/s^2 of release that is left alone (0: all of it is made up)
+REL_MAX = 0.6           # m/s^2: most that is added
+REL_RATE = 2.0          # m/s^3: the addition changes at most this fast
+REL_V_BP = [1.6 / 3.6, 2.5 / 3.6, 9.0 / 3.6, 13.0 / 3.6]  # m/s
+REL_W = [0.0, 1.0, 1.0, 0.0]
 PID_HOLD_V = 9.0 / 3.6  # m/s
 PID_BLEED_NEG = 0.5  # m/s^2 per s: a braking integral fades this fast
 PID_BLEED_POS = 2.0  # m/s^2 per s: a gas integral (left from the launch) fades this fast
@@ -425,9 +450,13 @@ class BrakeHandoverFeedforward:
   def __init__(self, dt: float):
     self.dt = dt
     self.extra = 0.0
+    self.rel = 0.0  # release hysteresis feed-forward (release_ff), m/s^2 firmer
+    self.sent = deque(maxlen=max(int(REL_T / dt), 1))  # firmness of the commands sent in the last REL_T s
 
   def reset(self) -> None:
     self.extra = 0.0
+    self.rel = 0.0
+    self.sent.clear()
 
   def update(self, accel_request: float, v_ego: float, active: bool = True) -> float:
     """returns the extra braking (>= 0, m/s^2) to subtract from the command"""
@@ -442,6 +471,17 @@ class BrakeHandoverFeedforward:
 
   def apply(self, accel_cmd: float) -> float:
     return accel_cmd - self.extra
+
+  def release_ff(self, accel_cmd: float, v_ego: float, active: bool = True) -> float:
+    """the command made firmer by what the brake's release hysteresis will take away (see REL_*)"""
+    firmest = max(self.sent) if self.sent else 0.0
+    w = float(np.interp(v_ego, REL_V_BP, REL_W)) if active and accel_cmd < 0.0 else 0.0
+    # delivered = sent + REL_K * (firmest + sent - REL_FREE)  ->  the sent command whose delivery is accel_cmd
+    target = float(np.clip(accel_cmd - (accel_cmd - REL_K * (firmest - REL_FREE)) / (1.0 + REL_K), 0.0, REL_MAX)) * w
+    self.rel = float(np.clip(target, self.rel - REL_RATE * self.dt, self.rel + REL_RATE * self.dt))
+    out = accel_cmd - self.rel
+    self.sent.append(-out if active else 0.0)
+    return out
 
   def condition_pid(self, pid, accel_request: float, v_ego: float) -> bool:
     """below PID_HOLD_V while braking: bleed the integrator toward zero; returns True = freeze it this step"""
