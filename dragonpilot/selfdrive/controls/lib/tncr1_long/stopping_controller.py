@@ -245,6 +245,8 @@ class StoppingController:
   # -0.24, just add a little brake after the stop"): the brake is added straight away and smoothly, CF_SETTLE_ACCEL
   # within ~0.5 s (CF_SETTLE_JERK), enough to hold the creep torque, then the rest of the hold very slowly
   # (CF_HOLD_RATE) - one continuous motion, no hold delay. A re-roll still goes through B.
+  LAUNCH_ROLL_T = 3.0        # s after the hold was let go: a car that starts to roll in the stopping state is answering that launch
+  LAUNCH_ROLL_LET_GO = -0.15  # m/s^2: the request above which the hold counts as let go
   CF_SETTLE_ACCEL = -0.6  # m/s^2 (~1100 N)
   CF_SETTLE_JERK = 0.72  # m/s^3: -0.24 -> -0.6 in 0.5 s
   CF_HOLD_RATE = 0.3  # m/s^2/s: -0.6 -> -1.2 in 2 s
@@ -278,6 +280,8 @@ class StoppingController:
     self.end_active = False
     self.a_entry = self.END_HI
     self.releasing = False
+    self.launch_stop = False
+    self.rel_t = 1e3   # s since the hold was last let go for a launch
 
   def _blend(self, v_ego):
     if v_ego < self.END_V_HI:
@@ -359,10 +363,21 @@ class StoppingController:
     elif CS.standstill:
       self.stopped_once = True
 
-    creeping = self.stopped_once and not CS.standstill and CS.vEgo > self.CREEP_V_MIN
+    self.rel_t = 0.0 if (state != LongCtrlState.stopping and prev_accel > self.LAUNCH_ROLL_LET_GO) else self.rel_t + DT_CTRL
+    # the car only now answers a launch the plan has already taken back: a soft creep-follow stop, not the hold
+    launch_roll = state == LongCtrlState.stopping and not CS.standstill and self.rel_t < self.LAUNCH_ROLL_T
+    if launch_roll:
+      self.cf_stopping = True
+    creeping = self.stopped_once and not CS.standstill and CS.vEgo > self.CREEP_V_MIN and not launch_roll
     self.creep_t = self.creep_t + DT_CTRL if creeping else 0.0
     cf_stop = self._update_creep_follow(state, CS, a_target)
     stop_confirmed = self.stop_confirm.update(CS.standstill, CS.vEgo, a_long)
+    if state != LongCtrlState.stopping:
+      self.launch_stop = False
+    elif launch_roll:
+      self.launch_stop = True
+    elif CS.standstill and self.launch_stop:
+      self.cf_stopped = True   # ... and the hold after it comes as after any creep-follow stop (H)
 
     # end-of-stop window: rolling below BLEND_V with a plan that is braking to a stop
     rolling = not CS.standstill and not self.stopped_once
@@ -400,8 +415,8 @@ class StoppingController:
       output_accel = min(output_accel, 0.0)
       if not CS.standstill and not self.stopped_once and a_target < self.STOPPING_FOLLOW_MIN and a_target > output_accel:
         output_accel = min(a_target, output_accel + self.STOPPING_FOLLOW_RATE * DT_CTRL)
-      if cf_stop:
-        output_accel = self._cf_request(a_target, prev_accel, CS.vEgo)
+      if cf_stop or launch_roll:
+        output_accel = self._cf_request(min(a_target, 0.0), prev_accel, CS.vEgo)
       elif self.end_active:
         # still rolling inside the end window: the line (or the plan where it is firmer), never the eased-off curve
         output_accel = self._end_request(a_target, prev_accel, CS.vEgo, has_lead)
@@ -414,6 +429,8 @@ class StoppingController:
         rate = 0.0
       elif self.cf_stopped and CS.standstill:
         rate = self.CF_HOLD_RATE  # H: then the rest of the hold, slowly
+      elif launch_roll:
+        rate = 0.0
       elif self.standstill_t >= hold_delay or stop_confirmed:
         rate = self.STANDSTILL_HOLD_RATE
       elif creeping and output_accel > self.REROLL_ACCEL:
