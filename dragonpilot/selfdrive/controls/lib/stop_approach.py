@@ -89,6 +89,13 @@ V_STOPPING = 4.0        # m/s: lead slower than this
 A_STOPPING = 0.5        # m/s^2: and braking at least this (also the floor for its stop distance once latched)
 S_STOPPING = 6.0        # m: and it will stop within this distance
 V_EGO_STOPPING = 25.0 / 3.6  # m/s: below this ego speed
+# Once a lead counts as stopping, the distance it will still roll is worked out with at least this decel (0.5 = A_STOPPING
+# until 2026-12-06). Route 0000001e 17:15:01 (owner's bookmark, "a hard brake"): behind a lead that had braked at -2.3
+# from 53 km/h, at 11.7 km/h and 9.4 m, the lead ran 9.6 km/h with aLeadK -0.56 (the estimate lags), so it was given
+# 6.4 m more to roll and the slope eased the plan to -0.46 while the MPC asked -1.2 .. -0.8; the lead stopped at about -2
+# within ~1.5 m, the room was 5 m short, and at 6.9 km/h / 5.4 m the plan went -0.63 -> -1.53 in 0.5 s (car -1.7 at
+# 3-4 km/h). With 1.5 the lead is given 2.4 m there and the plan stays near what the stop really needs.
+A_STOP_FLOOR = 1.5      # m/s^2
 A_KEEP = 0.3            # m/s^2: a latched lead now braking less than this is not stopping (00000103 16:13:25)
 VIRTUAL_PASSED = 0.3    # m: an experimental virtual stop-line lead this close to the aim (or past it) stops on the end line
 A_LEAD_GO = 0.3         # m/s^2: a latched lead that accelerates this much is moving again
@@ -233,7 +240,7 @@ def _stop_point(lead, latched):
   if latched:
     if lead.vLead >= V_STOPPING + 1.0 or a <= -A_LEAD_GO or a < A_KEEP:
       return None
-    a = max(a, A_STOPPING)
+    a = max(a, A_STOP_FLOOR)
   elif lead.vLead >= V_STOPPING or a < A_STOPPING:
     return None
   s = lead.vLead ** 2 / (2.0 * a)

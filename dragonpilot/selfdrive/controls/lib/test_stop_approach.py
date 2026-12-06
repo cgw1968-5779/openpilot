@@ -538,3 +538,19 @@ def test_slope_counts_on_the_landing():
     v = kph / 3.6
     want = 0.6 * float(np.interp(v, SA.SLOPE_DELIVER_V, SA.SLOPE_DELIVER_GAIN)) + float(np.interp(v, SA.SLOPE_DELIVER_V, SA.SLOPE_DELIVER_ADD))
     assert float(SA.slope_deliver(v, -0.6)) == pytest.approx(want)
+
+
+def test_stopping_lead_is_not_given_a_long_roll_on_a_soft_decel_estimate():
+  # route 0000001e 17:15:01: lead 9.6 km/h, aLeadK -0.56 (lagging), really stopping at about -2 within ~1.5 m
+  from types import SimpleNamespace as NS
+  from dragonpilot.selfdrive.controls.lib import stop_approach as sa
+  lead = NS(status=True, dRel=9.4, vLead=9.6 / 3.6, aLeadK=-0.56)
+  d = sa._stop_point(lead, True)
+  assert abs(d - (9.4 + (9.6 / 3.6) ** 2 / (2.0 * 1.5))) < 1e-6 and d < 9.4 + 2.5   # was 9.4 + 6.4
+  # a lead that brakes harder than the floor is taken as it is, and the latch / unlatch rules are unchanged
+  hard = NS(status=True, dRel=9.4, vLead=9.6 / 3.6, aLeadK=-2.0)
+  assert abs(sa._stop_point(hard, True) - (9.4 + (9.6 / 3.6) ** 2 / 4.0)) < 1e-6
+  assert sa._stop_point(NS(status=True, dRel=9.4, vLead=9.6 / 3.6, aLeadK=-0.2), True) is None    # braking less than A_KEEP
+  assert sa._stop_point(NS(status=True, dRel=9.4, vLead=9.6 / 3.6, aLeadK=-0.4), False) is None   # not latched below A_STOPPING
+  first = sa._stop_point(NS(status=True, dRel=9.4, vLead=2.0, aLeadK=-0.6), False)                # the latch itself: as before
+  assert abs(first - (9.4 + 4.0 / 1.2)) < 1e-6
