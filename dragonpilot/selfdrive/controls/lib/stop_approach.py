@@ -103,7 +103,21 @@ WAIT_FB_RATE = 0.6      # m/s^3: how fast the experimental WAIT lift eases towar
 V_STOPPING = 4.0        # m/s: lead slower than this
 A_STOPPING = 0.5        # m/s^2: and braking at least this (also the floor for its stop distance once latched)
 S_STOPPING = 6.0        # m: and it will stop within this distance
-V_EGO_STOPPING = 25.0 / 3.6  # m/s: below this ego speed
+# 2026-12-07 (owner 做, step 2 after the 12-06 10:55 bookmark): the slope took over only once the lead was under V_STOPPING
+# (14.4 km/h); until then the MPC, soft behind a braking lead, had the car (10:55: lead already at -0.95, plan -0.57),
+# and the slope then found 12 m of room for a comfort stop that needs 13-18 m: the plan jumped -1.6 -> -2.7 in 0.6 s.
+# Now a faster lead counts too, up to V_STOPPING_FAR, if it brakes at least A_STOPPING_FAR there (in proportion in
+# between) and will stand within S_STOPPING_FAR, and from V_EGO_STOPPING 45 km/h (was 25). A lead that brakes like
+# that but does not stop cannot be told apart (368 segments: they brake -1.3..-1.9 too), so while the lead is still
+# faster than V_STOPPING the slope may ask only FAR_OVER more than the MPC (0.4 at V_STOPPING, 0.2 at V_STOPPING_FAR).
+# Sim (plant 1206): 10:55 firmest request -2.95 -> -2.63, -1.6 reached 0.8 s earlier, no jump; 22 recorded lead stops:
+# stop median 3.42 -> 3.48 m, 14 of 22 inside 3.25-3.75 m as before, firmest car decel -2.68 -> -2.52; leads that did
+# not stop (17 episodes in 368 segments, open loop): at most 0.42 more brake than before, median 0.29, 0.6 s.
+V_EGO_STOPPING = 45.0 / 3.6  # m/s: below this ego speed (25 km/h until 2026-12-07)
+V_STOPPING_FAR = 8.0    # m/s: a faster lead (up to this) counts too, if it brakes at least ...
+A_STOPPING_FAR = 1.0    # m/s^2: ... this at V_STOPPING_FAR (between V_STOPPING and it: in proportion) and will stop within ...
+S_STOPPING_FAR = 24.0   # m: ... this at V_STOPPING_FAR
+FAR_OVER = [0.4, 0.2]   # m/s^2: while that lead is still faster than V_STOPPING the slope asks at most this much more than the MPC (at V_STOPPING, at V_STOPPING_FAR)
 A_KEEP = 0.3            # m/s^2: a latched lead now braking less than this is not stopping (00000103 16:13:25)
 VIRTUAL_PASSED = 0.3    # m: an experimental virtual stop-line lead this close to the aim (or past it) stops on the end line
 A_LEAD_GO = 0.3         # m/s^2: a latched lead that accelerates this much is moving again
@@ -223,14 +237,16 @@ def slope_k(v_ego, d_rel):
 def _stop_point(lead, latched):
   """the distance at which a slow lead braking to a stop will stand still, or None"""
   a = -float(getattr(lead, 'aLeadK', 0.0))
+  v_far = max(V_STOPPING, V_STOPPING_FAR)
+  w = float(np.clip((lead.vLead - V_STOPPING) / (v_far - V_STOPPING), 0.0, 1.0)) if v_far > V_STOPPING else 0.0
   if latched:
-    if lead.vLead >= V_STOPPING + 1.0 or a <= -A_LEAD_GO or a < A_KEEP:
+    if lead.vLead >= v_far + 1.0 or a <= -A_LEAD_GO or a < A_KEEP:
       return None
     a = max(a, A_STOPPING)
-  elif lead.vLead >= V_STOPPING or a < A_STOPPING:
+  elif lead.vLead >= v_far or a < A_STOPPING + (A_STOPPING_FAR - A_STOPPING) * w:
     return None
   s = lead.vLead ** 2 / (2.0 * a)
-  if not latched and s > S_STOPPING:
+  if not latched and s > S_STOPPING + (S_STOPPING_FAR - S_STOPPING) * w:
     return None
   return lead.dRel + s
 
@@ -290,6 +306,8 @@ class StopApproach:
       d_stop = _stop_point(lead, self.stopping)
     else:
       d_stop = None
+    v_far = max(V_STOPPING, V_STOPPING_FAR)
+    far_w = float(np.clip((lead.vLead - V_STOPPING) / (v_far - V_STOPPING), 0.0, 1.0)) if d_stop is not None and v_far > V_STOPPING else 0.0
     if d_stop is not None:
       lead = _Lead(lead.status, d_stop, 0.0)
     if d_stop is not None and not self.stopping and self.phase in (None, 'handback'):
@@ -354,6 +372,8 @@ class StopApproach:
       if self.eased and k_raw < SLOPE_K_REFIRM:
         target = max(target, self.a)   # from here the request only eases
       out = self._step(target, SLOPE_J_EASE, float(np.interp(-self.a, SLOPE_J_BUILD_A, SLOPE_J_BUILD)))
+      if far_w > 0.0 and out < a_mpc - (FAR_OVER[0] + (FAR_OVER[1] - FAR_OVER[0]) * far_w):
+        self.a = out = min(a_mpc - (FAR_OVER[0] + (FAR_OVER[1] - FAR_OVER[0]) * far_w), 0.0)
     elif self.phase == 'wait':
       if exp and a_ego is not None and a_ego < -(need + WAIT_FB_MARGIN):
         self.wait_a = min(self.wait_a + WAIT_FB_RATE * self.dt, 0.0)

@@ -223,6 +223,42 @@ def test_slow_lead_braking_to_a_stop_aims_at_its_stop_point():
   assert out == pytest.approx(-SA2.K_NEED * need, abs=0.05)
 
 
+def test_altis_faster_lead_braking_firmly_counts_as_stopping_too():
+  # 12-06 10:55:30 (route 000001fa seg 16, 42.6 s): 26.6 km/h, lead 12.8 m ahead at 19.6 km/h braking -1.29. Until
+  # 2026-12-07 the slope waited for the lead to drop under 14.4 km/h (1.1 s later) and then had to jump
+  from types import SimpleNamespace as N2
+  from dragonpilot.selfdrive.controls.lib import stop_approach as SA2
+  mk = lambda a, v=19.6: N2(status=True, dRel=12.8, vLead=v / 3.6, aLeadK=a)
+  sa = SA2.StopApproach(0.05); sa.update(26.6 / 3.6, mk(-1.29), -1.0, False)
+  assert sa.stopping
+  sa = SA2.StopApproach(0.05); sa.update(26.6 / 3.6, mk(-0.60), -1.0, False)
+  assert not sa.stopping                                   # at 19.6 km/h it has to brake 0.68, not just A_STOPPING
+  sa = SA2.StopApproach(0.05); sa.update(26.6 / 3.6, mk(-1.29, 30.0), -1.0, False)
+  assert not sa.stopping                                   # faster than V_STOPPING_FAR
+  sa = SA2.StopApproach(0.05); sa.update(50.0 / 3.6, mk(-1.29), -1.0, False)
+  assert not sa.stopping                                   # ego above V_EGO_STOPPING
+  sa = SA2.StopApproach(0.05); sa.update(26.6 / 3.6, N2(status=True, dRel=12.8, vLead=7.5, aLeadK=-1.0), -1.0, False)
+  assert not sa.stopping                                   # 27 km/h at -1.0 stands 28 m on: beyond what counts there
+
+
+def test_altis_slope_behind_a_still_fast_lead_stays_close_to_the_mpc():
+  # the lead brakes like one that stops, but may not: while it is faster than V_STOPPING the slope asks at most
+  # FAR_OVER more than the MPC (368 segments: 17 such leads did not stop; without the bound up to 1.0 more brake)
+  from types import SimpleNamespace as N2
+  from dragonpilot.selfdrive.controls.lib import stop_approach as SA2
+  def run(v_lead, d=7.0):
+    sa = SA2.StopApproach(0.05); out = 0.0
+    for _ in range(80):                                    # 4 s: the slope has built whatever it wants
+      out = sa.update(26.0 / 3.6, N2(status=True, dRel=d, vLead=v_lead, aLeadK=-1.3), -1.0, False)
+    return sa, out
+  sa, out = run(5.44)
+  w = (5.44 - SA2.V_STOPPING) / (SA2.V_STOPPING_FAR - SA2.V_STOPPING)
+  assert sa.stopping and sa.phase == 'release'
+  assert out == pytest.approx(-1.0 - (SA2.FAR_OVER[0] + (SA2.FAR_OVER[1] - SA2.FAR_OVER[0]) * w), abs=0.01)
+  sa, out = run(3.5)                                       # under V_STOPPING: the slope's own request, as before
+  assert sa.stopping and out < -1.6
+
+
 def test_slow_lead_not_braking_stays_with_mpc():
   from types import SimpleNamespace as N2
   from dragonpilot.selfdrive.controls.lib import stop_approach as SA2
