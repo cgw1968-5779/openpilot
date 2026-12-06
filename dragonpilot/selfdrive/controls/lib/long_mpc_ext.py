@@ -38,8 +38,13 @@ Hooks: three lines in LongitudinalMpc (process_lead: the lead decel; update: the
 import numpy as np
 from cereal import log
 
-LIGHT_ONSET_BP = [35.0 / 3.6, 40.0 / 3.6, 55.0 / 3.6, 80.0 / 3.6]  # m/s
-LIGHT_ONSET_T_V = [0.8, 1.1, 1.1, 0.0]                              # s of travel reserved for the light first press
+# Owner 2026-12-06 (route 0000001c 16:31:03 / 16:31:34: at 50 km/h the brake behind slower traffic began 70 m / 47 m out,
+# a 5.2 s / 3.4 s gap - "following at 40-50 km/h the early brake always starts too early; delay it 0.1 s to try; if the
+# system then finds it late it must not brake harder, keep the soft brake, more only little by little as the gap closes"):
+# 0.1 s less travel is reserved at 40-50 km/h (1.1 -> 1.0). Below 35 and from 55 km/h up it is as before. The brake that
+# follows is still the MPC's own under the soft onset cap, nothing is added to make the 0.1 s up.
+LIGHT_ONSET_BP = [35.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6, 55.0 / 3.6, 80.0 / 3.6]  # m/s
+LIGHT_ONSET_T_V = [0.8, 1.0, 1.0, 1.1, 0.0]                                    # s of travel reserved for the light first press
 
 DYN_GAP_BP = [20.0 / 3.6, 30.0 / 3.6, 40.0 / 3.6, 50.0 / 3.6, 70.0 / 3.6]  # m/s planned ego speed per node
 DYN_GAP_V = [0.0, 2.0, 5.0, 5.0, 0.0]  # m added at full urgency

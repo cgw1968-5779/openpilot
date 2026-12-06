@@ -72,3 +72,21 @@ def test_aggressive_t_follow_grows_80_to_100_kmh():
   assert abs(f(90) - 1.35) < 1e-9
   assert abs(f(100) - 1.45) < 1e-9 and abs(f(120) - 1.45) < 1e-9
   assert f(120, P.standard) == 1.45 and f(120, P.relaxed) == 1.75 and f(90, P.standard) == 1.45
+
+
+def test_light_onset_reserves_a_tenth_of_a_second_less_at_40_to_50_kmh():
+  # owner 2026-12-06: the early brake behind slower traffic at 40-50 km/h starts 0.1 s of travel later
+  m = lambda kph: float(ext.get_light_onset_margin(kph / 3.6))
+  for kph in (40.0, 45.0, 50.0):
+    assert abs(m(kph) - 1.0 * kph / 3.6) < 1e-9
+  for kph, t in ((20.0, 0.8), (35.0, 0.8), (55.0, 1.1), (80.0, 0.0), (100.0, 0.0)):   # everywhere else as before
+    assert abs(m(kph) - t * kph / 3.6) < 1e-9
+  v = np.arange(0.0, 30.0, 0.1)
+  assert np.all(np.diff(ext.get_light_onset_margin(v)[v <= 55 / 3.6]) >= 0.0)   # no dip: a slower car never reserves more
+  # behind slower traffic the room taken off is 0.1 s of travel less, and behind an equal-speed lead it still cancels
+  e = ext.LongMpcExt()
+  vp = np.full(len(T), 50 / 3.6)
+  l0, l1 = lead_xv(70.0, 15 / 3.6), lead_xv(200.0, 15 / 3.6)
+  x = obstacles(l0, l1)
+  out = e.adjust(x, l0, l1, vp, T, STD)
+  assert abs((x[0, 0] - out[0, 0]) - (1.0 * 50 / 3.6 - 0.8 * 15 / 3.6)) < 1e-6
