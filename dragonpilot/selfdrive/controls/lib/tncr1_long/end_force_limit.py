@@ -160,9 +160,24 @@ END_DECEL_MIN = 0.3        # m/s^2: the decel assumed for the time to stop when 
 # asked (the brake filling in late after the regeneration ends at ~4.5 km/h) - not a decel the request can keep.
 # A car that stops slowing meanwhile (aEgo above STALL_A while still measured) gets it back at the same slow rate, at
 # most back to the plan's own value, so nothing is ever firmer than without the landing.
-REL_V = 2.0 / 3.6          # m/s: the landing never begins above this
-REL_T = 1.0                # s to the stop (speed / real decel) at which the pedal starts to come up
-REL_GAIN = 1.3             # the real decel counted for that is at most this x the request
+# LANDING LEAD (owner 2026-12-07, route 00000021, single bookmark 17:03:57: "only at the instant of the stop it is not
+# released enough"). 35 engaged stops of 11-27 .. 12-07 (claude_work/dpcr_1207b/allstops.py; 0x343 command, PCM_CRUISE
+# ACCEL_NET, aEgo, device accel): what the car does at the wheel stop depends on how long BEFORE it the eased request
+# was reached -
+#   reached < 0.45 s before (13 stops): real decel at the stop -0.39, body swing 0.48 m/s^2
+#   0.45 - 0.7 s            (16)      :                         -0.30,            0.26
+#   0.7 - 1.0 s             ( 4)      :                         -0.12,            0.11   (12-06 17:17:29, 3 bookmarks: 1.1 s, 0.0)
+# - the Cross answers ~0.6 s late down here and the PCM adds its creep compensation (net -0.47 .. -0.55 for -0.25 .. -0.37
+# sent), so the car is really on -0.55 .. -0.62 from 2.5 km/h to the stop (median of the 35: -0.57 for -0.38 sent), not
+# for a moment as 12:29:39 suggested. At 17:03:49 that decel was counted as 1.3 x 0.37 = 0.48 only: the landing began at
+# 1.7 km/h, 0.72 s before the stop, and was down 0.46 s before it - the car stopped on -0.40 .. -0.47.
+# So the real decel counts up to 1.7 x the request, the landing begins 1.2 s before the stop and may begin from
+# 2.6 km/h: on the recorded stops the eased request is then reached 0.54 s before the stop in the median (0.38 before),
+# 14 of 35 at 0.7 s or more (3 before); 17:03:49: begins 1.08 s before at 2.5 km/h, down 0.79 s before. The landing
+# value, its rate and the floor are unchanged, and it still only eases.
+REL_V = 2.6 / 3.6          # m/s: the landing never begins above this (2.0 until 2026-12-07, see LANDING LEAD below)
+REL_T = 1.2                # s to the stop (speed / real decel) at which the pedal starts to come up (was 1.0)
+REL_GAIN = 1.7             # the real decel counted for that is at most this x the request (was 1.3)
 REL_FRAC = 0.70            # of the request
 REL_RATE = 0.35            # m/s^3
 REL_FLOOR = -0.25          # m/s^2: the lightest landing request
@@ -179,7 +194,8 @@ REL_FLOOR = -0.25          # m/s^2: the lightest landing request
 # stays through the settle as before). Estimated on the recorded stops (dead
 # time 0.45 s + 0.15 s lag): decel at the stop -0.28 -> -0.22 in the median (17:03:49: -0.35 -> -0.27), 0.3 cm farther.
 LAST_T = 0.65              # s to the stop at which the last let-off is sent
-LAST_D = 0.12              # m/s^2 it eases the request by
+LAST_D = 0.08              # m/s^2 it eases the request by (0.12 in aab621e64, never driven; owner 12-08 after driving the
+                           # earlier landing of d2822beb4: "close to ideal - the final let-off only the very smallest")
 LAST_RATE = 1.0            # m/s^3
 LAST_CEIL = -0.10          # m/s^2: never lighter than this
 LAST_OVER = 0.35           # s: wheels still rolling this long after the stop it was sent for -> it is taken back (once per stop)

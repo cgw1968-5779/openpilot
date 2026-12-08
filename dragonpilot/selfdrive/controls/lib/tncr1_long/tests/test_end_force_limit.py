@@ -336,6 +336,7 @@ def _stop(real_of, accel=-0.37, v0=3.4 / 3.6, lag=0.5, **kw):
 def test_last_let_off_changes_nothing_until_the_stop_is_last_t_away(monkeypatch):
   # owner 2026-12-08: "only a tiny let-off at the very end; touch nothing else"
   e, r = _stop(lambda s: 1.5 * s)          # the Cross: -0.55 real on -0.37 sent
+  last_d = EFL.LAST_D
   monkeypatch.setattr(EFL, 'LAST_D', 0.0)
   _, r0 = _stop(lambda s: 1.5 * s)
   n = min(len(r), len(r0)); diff = np.abs(r[:n, 2] - r0[:n, 2]) > 1e-9
@@ -343,7 +344,7 @@ def test_last_let_off_changes_nothing_until_the_stop_is_last_t_away(monkeypatch)
   assert diff.any() and -(EFL.LAST_T + 0.15) < r[first, 0] < -0.3          # sent about LAST_T before the stop ...
   assert not diff[:first].any()                                           # ... and before that the very same request
   assert (r[:n, 2] >= r0[:n, 2] - 1e-9).all()                             # only ever lighter
-  assert (r[:n, 2] - r0[:n, 2]).max() == pytest.approx(0.12, abs=0.01)    # by LAST_D
+  assert (r[:n, 2] - r0[:n, 2]).max() == pytest.approx(last_d, abs=0.01)    # by LAST_D
   assert np.diff(r[:, 2]).max() <= (EFL.LAST_RATE + EFL.REL_RATE) * 0.01 + 5e-4   # eased in, not a step
   assert r[:, 2].max() <= EFL.LAST_CEIL + 1e-9                            # never let go
   # once the wheels stand it is taken back, without a step, onto what the landing alone had eased to
@@ -357,7 +358,7 @@ def test_last_let_off_is_given_back_when_the_car_stops_slowing():
   e = EFL.EndForceLimit()
   for _ in range(60):
     out = e.update(-0.37, 1.0 / 3.6, False, True, -0.55)                  # 0.5 s to the stop: let off
-  assert e.last == pytest.approx(0.12, abs=1e-6)
+  assert e.last == pytest.approx(EFL.LAST_D, abs=1e-6)
   for _ in range(60):
     back = e.update(-0.37, 1.0 / 3.6, False, True, 0.0)                   # the car rolls on at 1 km/h: back, slowly
   assert e.last == 0.0 and back < out
@@ -376,5 +377,5 @@ def test_last_let_off_is_taken_back_when_the_stop_it_was_sent_for_does_not_come(
   for _ in range(250):
     outs.append(e.update(-0.37, 1.0 / 3.6, False, True, -0.55 if len(outs) < 30 else -0.15))
   n = int(round((EFL.LAST_T + EFL.LAST_OVER) / 0.01))
-  assert e.last == 0.0 and outs[-1] < outs[n - 5] - 0.10 and outs[-1] == pytest.approx(outs[-50], abs=1e-6)
+  assert e.last == 0.0 and outs[-1] < outs[n - 5] - 0.8 * EFL.LAST_D and outs[-1] == pytest.approx(outs[-50], abs=1e-6)
   assert np.abs(np.diff(outs)).max() <= (EFL.LAST_RATE + EFL.REL_RATE) * 0.01 + 5e-4
