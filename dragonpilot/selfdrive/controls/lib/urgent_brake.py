@@ -23,12 +23,26 @@ cut-in the lead slowed 103 -> 86 km/h; at 101 km/h, 43.8 m (1.56 s), aLeadK -1.9
 went to -3.5 after 0.1 s (car -3.08, 28 km/h lost) though the need was 1.9-2.1 and the lead stopped braking 1.5 s later.
 At its trigger f8 00:39 looked the same (58 km/h, 28 m, aLeadK -1.75, need 1.7, closing 2 m/s) - only what the lead did
 next differed - so the switch is unchanged and the brake is shaped instead: after the SOFT_T start it builds at
-J(need) (J_NEED_BP -> J_NEED_V: 6 m/s^3 at need 1.5, 15 at 2.5) toward K_NEED x need, the full ACCEL_MIN only from
-NEED_FULL; while the need falls it eases toward that at J_EASE; never lighter than the plan. A cut-in still goes to
+J(need) (J_NEED_BP -> J_NEED_V: 6 m/s^3 at need 1.5, 15 at 2.5) toward 1.2 x need (12-08: the need itself, see the
+end), the full ACCEL_MIN only from NEED_FULL; while the need falls it eases toward that at J_EASE; never lighter than the plan. A cut-in still goes to
 ACCEL_MIN at once. The send side passes this brake as is while the switch is on (carcontroller hook, shared
 opendbc toyota/urgent_switch.py) so the car gets the designed build, not the lead-urgent onset template (<= 4 m/s^3).
 Counterfactual f8 00:39 (cf_soft4.py): min gap 4.89 -> 3.54 m; 14:17 (point mass): car peak -3.49 -> -2.69, speed
 lost 28 -> 16 km/h.
+
+The need itself, not 1.2 x the need, and no step to the full brake (owner 2026-12-08, route 00000024 09:14:55: "a
+heavier brake about ten seconds before the bookmark, uncomfortable"). 57 km/h, 31.0 m (1.98 s) behind a lead that
+braked -2.1..-2.35 for 1.3 s (54 -> 39 km/h) and then accelerated: the regime switched on, need 1.5..2.45, and the
+plan went -1.8 -> -2.75 in 0.1 s (J 13) toward 1.2 x need: peak -2.97 where the MPC's own plan peaked -2.47; the car
+gave -3.4 and lost 19 km/h, the gap never under 27 m. The need already is the brake that stops GAP behind the lead
+with T_REACT in hand, so K_NEED 1.2 only added to it - and it put a step at NEED_FULL (-3.0 -> -3.5), which with the
+factor gone would be a full 1.0 right where this event sat (need 2.45; a closed-loop replay that braked a little later
+crossed 2.5 and jumped to -3.15 at 15 m/s^3). Now the brake built toward is the need up to NEED_PROP 2.5 and one
+straight line from there to ACCEL_MIN at NEED_FULL 2.75; J(need) and the switch are unchanged, and it is still never
+lighter than the plan. 09:14:55 replayed on the record: peak -2.97 -> -2.47 (the MPC's own plan), fastest build
+12.4 -> 5.8 m/s^3, gap 0.5 m closer (27.0 -> about 26.5 m); closed loop -2.58, 7.7 m/s^3. f8 00:39 (f8.py, the need
+the radar gave): min gap 3.54 -> 3.32 m, the full brake 0.08 s later. Tried and left out: a slower J below need 2.5
+(6 m/s^3) - nothing more on 09:14:55 once the factor is gone, and f8 00:39 loses another 0.8 m (2.53 m).
 """
 
 from opendbc.car.interfaces import ACCEL_MIN
@@ -39,8 +53,8 @@ SOFT_T = 0.1            # s
 SOFT_J = 3.0            # m/s^3 (-0.3 in the first 0.1 s)
 J_NEED_BP = [1.5, 2.5]  # m/s^2 need
 J_NEED_V = [6.0, 15.0]  # m/s^3 build after the soft start
-K_NEED = 1.2            # brake this x the need ...
-NEED_FULL = 2.5         # m/s^2 ... and the full ACCEL_MIN from this need
+NEED_PROP = 2.5         # m/s^2: up to this need the brake built toward is the need itself ...
+NEED_FULL = 2.75        # m/s^2 ... and from this need the full ACCEL_MIN, one straight line between (no step)
 J_EASE = 2.0            # m/s^3 while the need falls
 J_HANDBACK = 2.0        # m/s^3
 
@@ -75,7 +89,7 @@ class UrgentBrake:
       elif self.t_on <= SOFT_T + 1e-9:
         self.a = self.a - SOFT_J * self.dt  # the soft start
       else:
-        target = ACCEL_MIN if need >= NEED_FULL else max(ACCEL_MIN, -K_NEED * need)
+        target = max(ACCEL_MIN, -float(np.interp(need, [0.0, NEED_PROP, NEED_FULL], [0.0, NEED_PROP, -ACCEL_MIN])))
         if self.a > target:
           self.a = max(target, self.a - float(np.interp(need, J_NEED_BP, J_NEED_V)) * self.dt)
         else:
