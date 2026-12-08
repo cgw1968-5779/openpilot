@@ -166,6 +166,24 @@ REL_GAIN = 1.3             # the real decel counted for that is at most this x t
 REL_FRAC = 0.70            # of the request
 REL_RATE = 0.35            # m/s^3
 REL_FLOOR = -0.25          # m/s^2: the lightest landing request
+# The last let-off (owner 2026-12-08: "the version before last night's is the ideal one; I only want a tiny let-off at the
+# very end of the stop - the last 0.2 or even 0.1 s - so that every stop ends without a jolt; touch nothing else").
+# 35 engaged stops of 11-27 .. 12-07 (claude_work/dpcr_1207b): the landing above is down on REL_FLOOR ~0.4 s before the
+# wheels stop in the median, and the Cross answers a release 0.45 - 0.55 s late whatever its size (27 releases of
+# 0.1 .. 0.7 m/s^2: a dead time, not a slow release), so the body is still on -0.28 (median) at the stop, -0.35 at the
+# single bookmark of 12-07 17:03:49. A let-off that is to be FELT in the last 0.2 s therefore has to be SENT LAST_T
+# before the stop. So when the stop is LAST_T away (speed / the car's real decel, uncapped - this late it is what the
+# car is doing), the request is eased by LAST_D more at LAST_RATE, never lighter than LAST_CEIL nor than what still
+# stops END_GAP_MIN behind the lead. Nothing before that moment changes. Like the landing: only eases, given back while
+# the car is not slowing (STALL_A); once the wheels stand it is taken back at LAST_BACK_RATE (the landing's own value
+# stays through the settle as before). Estimated on the recorded stops (dead
+# time 0.45 s + 0.15 s lag): decel at the stop -0.28 -> -0.22 in the median (17:03:49: -0.35 -> -0.27), 0.3 cm farther.
+LAST_T = 0.65              # s to the stop at which the last let-off is sent
+LAST_D = 0.12              # m/s^2 it eases the request by
+LAST_RATE = 1.0            # m/s^3
+LAST_CEIL = -0.10          # m/s^2: never lighter than this
+LAST_OVER = 0.35           # s: wheels still rolling this long after the stop it was sent for -> it is taken back (once per stop)
+LAST_BACK_RATE = 0.5       # m/s^3: once the wheels stand it is taken back (-0.13 held at a standstill lets the Cross creep)
 FEEL_V_MIN = 0.8 / 3.6     # m/s: below this the wheel-speed decel is no longer a measurement
 FEEL_V_OFF = 6.0 / 3.6     # m/s: above this a new stop begins (the landing is forgotten)
 
@@ -203,6 +221,9 @@ class EndForceLimit:
     self.feel = 0.0      # how much the landing has eased the request (REL_*)
     self.eased = None    # the eased request last sent while moving
     self.rolled = False  # the wheels rolled again after the stop: the hold firms at HOLD_RATE
+    self.last = 0.0      # how much the last let-off has eased the request (LAST_*)
+    self.last_sent = 0.0 # the part of `eased` that is the last let-off
+    self.last_t = 0.0    # s since the last let-off was sent
 
   def update(self, accel: float, v_ego: float, standstill: bool, long_active: bool, a_ego: float = -1.0,
              pitch: float | None = None, lead_d: float | None = None, lead_v: float | None = None) -> float:
@@ -229,8 +250,10 @@ class EndForceLimit:
           self.settle = False
         else:
           # the instant of the stop and the body's settle: never firmer than the end value (owner 11-09)
+          # ... less the last let-off, which is for the wheel stop only and is taken back as soon as they stand
+          self.last = max(self.last - LAST_BACK_RATE * DT_CTRL, 0.0)
           self.out = max(accel, END_ACCEL - downhill_extra(pitch, v_ego, accel),
-                         self.eased if self.eased is not None else -9.0)   # an eased end stays eased
+                         self.eased - self.last_sent + self.last if self.eased is not None else -9.0)   # an eased end stays eased
           return self.out
       return self._update(accel, v_ego, standstill, a_ego, pitch)
     want = accel - downhill_extra(pitch, v_ego, accel)
@@ -263,6 +286,27 @@ class EndForceLimit:
       self.feel = eased - out   # no wind-up past the landing value
       if eased > out + 1e-6:
         out = self.out = self.eased = eased
+    # the last let-off: a little more, sent LAST_T before the stop so that the car gives it as the wheels stop
+    if v_ego > FEEL_V_OFF:
+      self.last, self.last_t = 0.0, 0.0
+    elif v_ego < REL_V and not self.holding:
+      if self.last_t > 0.0:
+        self.last_t += DT_CTRL
+      if self.last_t > LAST_T + LAST_OVER:
+        self.last = max(self.last - LAST_BACK_RATE * DT_CTRL, 0.0)   # the stop it was sent for did not come: back
+      elif v_ego > FEEL_V_MIN and a_ego > STALL_A:
+        self.last = max(self.last - LAST_RATE * DT_CTRL, 0.0)
+      elif self.last > 0.0 or (v_ego > FEEL_V_MIN and v_ego < LAST_T * max(-a_ego, END_DECEL_MIN)):
+        self.last += LAST_RATE * DT_CTRL
+        self.last_t = max(self.last_t, DT_CTRL)
+    if self.last > 0.0 and v_ego < REL_V and not self.holding:
+      eased = min(out + self.last, max(out, min(out + LAST_D, LAST_CEIL, -need)))
+      self.last = eased - out
+      self.last_sent = self.last
+      if eased > out + 1e-6:
+        out = self.out = self.eased = eased
+    else:
+      self.last_sent = 0.0
     self.sent = out
     return out
 

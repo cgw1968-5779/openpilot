@@ -20,6 +20,9 @@ def _no_landing_for_the_older_tests(monkeypatch, request):
     monkeypatch.setattr(EFL, 'REL_RATE', 0.0)
   # the tests of the line below 2 km/h jump from one speed to the next in a single frame; with the template's taper
   # (2026-11-26) the ceiling is no longer flat there, so such a jump would come off as the release ramp instead
+  # the last let-off (LAST_*, 2026-12-08) has its own tests at the end
+  if 'last_let_off' not in request.node.name:
+    monkeypatch.setattr(EFL, 'LAST_D', 0.0)
   if 'line' in request.node.name:
     monkeypatch.setattr(EFL, 'END_RELEASE_RATE', 1e3)
 
@@ -315,3 +318,63 @@ def test_hold_firms_softly_after_the_stop_and_fast_after_a_roll():
   a = e.update(-1.2, 0.8 / 3.6, False, True, 0.5)        # the wheels roll again
   b = e.update(-1.2, 0.8 / 3.6, False, True, 0.5)
   assert a - b == pytest.approx(HOLD_RATE * DT_CTRL, abs=1e-9)
+
+
+def _stop(real_of, accel=-0.37, v0=3.4 / 3.6, lag=0.5, **kw):
+  """as _landing, with the time to the wheel stop: rows (t to the stop, v, sent, real)"""
+  e = EFL.EndForceLimit(); v, a, rows = v0, real_of(accel), []
+  for i in range(1500):
+    out = e.update(accel, v, False, True, a, **kw)
+    a += (real_of(out) - a) * 0.01 / lag
+    rows.append((i * 0.01, v, out, a)); v = max(v + a * 0.01, 0.0)
+    if v <= 0.0:
+      break
+  r = np.array(rows); r[:, 0] -= r[-1, 0] + 0.01
+  return e, r
+
+
+def test_last_let_off_changes_nothing_until_the_stop_is_last_t_away(monkeypatch):
+  # owner 2026-12-08: "only a tiny let-off at the very end; touch nothing else"
+  e, r = _stop(lambda s: 1.5 * s)          # the Cross: -0.55 real on -0.37 sent
+  monkeypatch.setattr(EFL, 'LAST_D', 0.0)
+  _, r0 = _stop(lambda s: 1.5 * s)
+  n = min(len(r), len(r0)); diff = np.abs(r[:n, 2] - r0[:n, 2]) > 1e-9
+  first = np.argmax(diff)
+  assert diff.any() and -(EFL.LAST_T + 0.15) < r[first, 0] < -0.3          # sent about LAST_T before the stop ...
+  assert not diff[:first].any()                                           # ... and before that the very same request
+  assert (r[:n, 2] >= r0[:n, 2] - 1e-9).all()                             # only ever lighter
+  assert (r[:n, 2] - r0[:n, 2]).max() == pytest.approx(0.12, abs=0.01)    # by LAST_D
+  assert np.diff(r[:, 2]).max() <= (EFL.LAST_RATE + EFL.REL_RATE) * 0.01 + 5e-4   # eased in, not a step
+  assert r[:, 2].max() <= EFL.LAST_CEIL + 1e-9                            # never let go
+  # once the wheels stand it is taken back, without a step, onto what the landing alone had eased to
+  stand = [e.update(-0.37, 0.0, True, True, 0.3) for _ in range(40)]
+  assert stand[0] == pytest.approx(r[-1, 2], abs=EFL.LAST_BACK_RATE * 0.01 + 1e-6)
+  assert np.abs(np.diff(stand)).max() <= EFL.LAST_BACK_RATE * 0.01 + 1e-6
+  assert stand[-1] == pytest.approx(r0[-1, 2], abs=0.01)
+
+
+def test_last_let_off_is_given_back_when_the_car_stops_slowing():
+  e = EFL.EndForceLimit()
+  for _ in range(60):
+    out = e.update(-0.37, 1.0 / 3.6, False, True, -0.55)                  # 0.5 s to the stop: let off
+  assert e.last == pytest.approx(0.12, abs=1e-6)
+  for _ in range(60):
+    back = e.update(-0.37, 1.0 / 3.6, False, True, 0.0)                   # the car rolls on at 1 km/h: back, slowly
+  assert e.last == 0.0 and back < out
+
+
+def test_last_let_off_keeps_what_the_room_behind_the_lead_needs():
+  e = EFL.EndForceLimit(); outs = []
+  for _ in range(40):
+    outs.append(e.update(-0.37, 1.2 / 3.6, False, True, -0.6, lead_d=2.2, lead_v=0.0))   # 0.2 m of room left
+  assert max(outs) <= -EFL.end_need(1.2 / 3.6, 2.2, 0.0) + 1e-6
+
+
+def test_last_let_off_is_taken_back_when_the_stop_it_was_sent_for_does_not_come():
+  # a car that keeps slowing a little but hangs at 1 km/h: after LAST_T + LAST_OVER the let-off goes back, once
+  e = EFL.EndForceLimit(); outs = []
+  for _ in range(250):
+    outs.append(e.update(-0.37, 1.0 / 3.6, False, True, -0.55 if len(outs) < 30 else -0.15))
+  n = int(round((EFL.LAST_T + EFL.LAST_OVER) / 0.01))
+  assert e.last == 0.0 and outs[-1] < outs[n - 5] - 0.10 and outs[-1] == pytest.approx(outs[-50], abs=1e-6)
+  assert np.abs(np.diff(outs)).max() <= (EFL.LAST_RATE + EFL.REL_RATE) * 0.01 + 5e-4
