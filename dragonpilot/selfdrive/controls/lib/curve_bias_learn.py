@@ -65,6 +65,21 @@ LEARN_STEP_MAX = 0.006       # fraction: the most one curve may move a value
 LEARN_RANGE = [-0.05, 0.08]  # learned part, around the hand-set table (first road version: kept narrow)
 LEARN_SAVE_MIN_T = 20.0      # s between two writes of the file
 
+# Learning is OFF for now and the learned part is fixed (owner 2026-12-10: "switch it off for the time being, use the
+# values you recommend most"). 219 logged episodes of 11-28 .. 12-08: in 8 of 10 speed bands the mean inside offset of
+# the last 10 curves is within +-4 cm, but single curves scatter 7-18 cm (the road and its lines), so the values only
+# random-walk by +-0.01..0.02 from one day to the next (right 90 km/h +0.021 -> -0.003, right 60 km/h +0.002 -> +0.020
+# between 12-08 and 12-10). Fixed = the mean of the four syncs since 11-28, zero where it is inside that noise,
+# neighbours smoothed: right curves are consistently inside (kept), left 60 km/h -0.020 between two positive
+# neighbours is noise (0); right 50 km/h was still learning outward (+0.020 -> +0.037, last 10 curves 10 cm inside)
+# and is set a little past it. On the device the file LEARN_FILE (12-10: left +.005 +.023 -.020 +.014 -.016 +.004 0,
+# right +.012 +.037 +.020 +.057 -.003 +.004 -.001) is neither read nor written while this is off, so learning can go
+# on from it later; the curves are still measured and logged (step 0) to see how the fixed values do.
+LEARN_ON = False
+#                 30    50     60    70    90     100    120 km/h
+LEARN_FIXED = {'left': [0.0, 0.02, 0.0, 0.01, 0.0, 0.0, 0.0],
+               'right': [0.0, 0.04, 0.03, 0.05, 0.015, 0.005, 0.0]}
+
 
 def _weights(v_ego: float) -> np.ndarray:
   """the interpolation weights of v_ego on the table's speed points"""
@@ -90,7 +105,10 @@ class CurveBiasLearner:
     self.t_saved = -LEARN_SAVE_MIN_T
     self.clock = 0.0
     self.dirty = False
-    self._load()
+    if LEARN_ON:
+      self._load()
+    elif path:   # the instance that steers the car (controlsd); the others keep 0 as before
+      self.delta = {side: np.array(LEARN_FIXED[side], dtype=float) for side in ('left', 'right')}
 
   # --- what the two users read ---
   def extra(self, v_ego: float, curvature: float) -> float:
@@ -145,7 +163,7 @@ class CurveBiasLearner:
     e = self.sum_e / self.n_valid
     e_used = float(np.clip(e, -LEARN_E_MAX, LEARN_E_MAX))
     e_used -= float(np.clip(e_used, -LEARN_DB, LEARN_DB))
-    step = float(np.clip(LEARN_GAIN * e_used, -LEARN_STEP_MAX, LEARN_STEP_MAX))
+    step = float(np.clip(LEARN_GAIN * e_used, -LEARN_STEP_MAX, LEARN_STEP_MAX)) if LEARN_ON else 0.0
     w = _weights(v)
     self.count[self.side] += w
     self.last = (self.side, v, e, step)

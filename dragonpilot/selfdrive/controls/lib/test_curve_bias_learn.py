@@ -7,6 +7,15 @@ import dragonpilot.selfdrive.controls.lib.curve_bias_learn as CL
 from dragonpilot.selfdrive.controls.lib.curve_bias import apply_curve_outward_bias, CURVE_OUTWARD_FRAC_RANGE, CURVE_OUTWARD_V_BP
 
 DT = 0.01
+
+
+@pytest.fixture(autouse=True)
+def _learning_on_for_the_learning_tests(monkeypatch, request):
+  # learning is switched off for now (LEARN_ON False, 2026-12-10); the tests of the learner itself run it switched on
+  if 'switched_off' not in request.node.name:
+    monkeypatch.setattr(CL, 'LEARN_ON', True)
+
+
 RIGHT, LEFT = 0.002, -0.002   # 1/m (R 500 m); positive = right
 
 
@@ -128,3 +137,30 @@ def test_curve_bias_takes_the_learned_part_inside_its_range():
   assert 1.0 - apply_curve_outward_bias(0.002, v, -0.03) / 0.002 == pytest.approx(base - 0.03)
   assert 1.0 - apply_curve_outward_bias(0.002, v, 5.0) / 0.002 == pytest.approx(CURVE_OUTWARD_FRAC_RANGE[1])
   assert apply_curve_outward_bias(0.0003, v, 0.05) == 0.0003          # a straight stays untouched
+
+
+def test_switched_off_the_fixed_values_steer_and_nothing_is_learned_or_written(tmp_path, monkeypatch):
+  assert CL.LEARN_ON is False
+  wrote = []
+  monkeypatch.setattr(CL, '_write', lambda path, data: wrote.append(data))
+  p = str(tmp_path / "learn.json")
+  with open(p, "w") as f:   # what the device has learned so far: left alone
+    json.dump({'v_bp': [float(x) for x in CURVE_OUTWARD_V_BP], 'delta': {'left': [0.05] * 7, 'right': [0.05] * 7}}, f)
+  before = open(p).read()
+  lr = CL.CurveBiasLearner(DT, p)
+  assert np.allclose(lr.delta['left'], CL.LEARN_FIXED['left']) and np.allclose(lr.delta['right'], CL.LEARN_FIXED['right'])
+  assert lr.extra(70.0 / 3.6, RIGHT) == pytest.approx(0.05) and lr.extra(60.0 / 3.6, LEFT) == 0.0
+  assert lr.extra(80.0 / 3.6, RIGHT) == pytest.approx(0.0325) and lr.extra(70.0 / 3.6, 0.0) == 0.0
+  for _ in range(5):
+    curve(lr, 65.0, 0.20)
+  assert lr.last is not None and lr.last[3] == 0.0                       # still measured (and logged), step 0
+  assert np.allclose(lr.delta['right'], CL.LEARN_FIXED['right']) and not lr.dirty and not wrote
+  assert open(p).read() == before
+  for side in ('left', 'right'):
+    assert len(CL.LEARN_FIXED[side]) == len(CURVE_OUTWARD_V_BP)
+    assert CL.LEARN_RANGE[0] <= min(CL.LEARN_FIXED[side]) and max(CL.LEARN_FIXED[side]) <= CL.LEARN_RANGE[1]
+
+
+def test_switched_off_the_other_instances_keep_zero():
+  lr = CL.CurveBiasLearner(DT, None)
+  assert not lr.delta['left'].any() and not lr.delta['right'].any()
