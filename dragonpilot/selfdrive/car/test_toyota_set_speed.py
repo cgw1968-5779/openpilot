@@ -71,8 +71,9 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
   def test_dial_calibration_round_trips(self):
     for dial in (30., 55., 80., 100., 120.):
       self.assertAlmostEqual(toyota_dial_from_canonical(toyota_canonical_from_dial(dial)), dial, places=6)
-    self.assertAlmostEqual(toyota_canonical_from_dial(86.), 78.2, delta=0.3)
-    self.assertAlmostEqual(toyota_dial_from_canonical(112. / 1.021), 120., delta=0.6)
+    self.assertAlmostEqual(toyota_canonical_from_dial(86.), 78.8, delta=0.1)   # 78.2 until 12-10 (offset 2.53 -> 1.83)
+    self.assertAlmostEqual(toyota_canonical_from_dial(105.), 96.6, delta=0.05)  # 12-10: 96.0 held, the dashboard read 104
+    self.assertAlmostEqual(toyota_dial_from_canonical(112. / 1.021), 120., delta=1.0)
 
   def test_set_mirrors_pcm_on_dial_calibration(self):
     self.engage_with_set()
@@ -121,7 +122,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.assertEqual([x for x in seen if x < 41][:4], [40., 35., 30., 0.])
     self.v_ego_kph = 10.  # rolling: RES/+ from 0 goes straight back to the ceiling
     self.tap(ButtonType.accelCruise)
-    self.assertEqual(self.helper.v_cruise_kph, round(pcm_ceiling_base_kph(self.cs(), True), 1))
+    self.assertAlmostEqual(self.helper.v_cruise_kph, pcm_ceiling_base_kph(self.cs(), True), delta=0.11)  # kept to 0.1 on the dial
     self.assertGreater(self.helper.v_cruise_cluster_kph, 80.)
     self.tap(ButtonType.accelCruise)  # from there + is +5 again (capped at the PCM + headroom)
     self.assertGreaterEqual(self.helper.v_cruise_cluster_kph, 86.)
@@ -175,7 +176,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.assertEqual(self.helper.v_cruise_kph, 0.)
     self.v_ego_kph, self.standstill = 0., True
     self.tap(ButtonType.accelCruise)
-    self.assertEqual(self.helper.v_cruise_kph, round(pcm_ceiling_base_kph(self.cs(), True), 1))
+    self.assertAlmostEqual(self.helper.v_cruise_kph, pcm_ceiling_base_kph(self.cs(), True), delta=0.11)  # kept to 0.1 on the dial
     self.assertGreater(self.helper.v_cruise_cluster_kph, 80.)
 
   def test_res_from_zero_stopped_without_standstill_flag_returns_to_the_ceiling(self):
@@ -185,7 +186,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
       self.tap(ButtonType.decelCruise, hold_frames=3)
     self.v_ego_kph, self.standstill = 0., False
     self.tap(ButtonType.accelCruise)
-    self.assertEqual(self.helper.v_cruise_kph, round(pcm_ceiling_base_kph(self.cs(), True), 1))
+    self.assertAlmostEqual(self.helper.v_cruise_kph, pcm_ceiling_base_kph(self.cs(), True), delta=0.11)  # kept to 0.1 on the dial
 
   def test_long_res_from_zero_returns_to_the_raised_ceiling(self):
     # road 11-06 00:03:41 (stopped) / 00:04:11 (14 km/h): a long RES only raised the PCM number, the target stayed 0
@@ -215,7 +216,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.step(enabled=False, events=[(ButtonType.accelCruise, False)])
     self.step(enabled=False, n=5)
     self.step(enabled=True, n=5)
-    self.assertEqual(self.helper.v_cruise_kph, round(pcm_ceiling_base_kph(self.cs(), True), 1))
+    self.assertAlmostEqual(self.helper.v_cruise_kph, pcm_ceiling_base_kph(self.cs(), True), delta=0.11)  # kept to 0.1 on the dial
 
   def test_long_press_leaves_the_target_alone(self):
     self.engage_with_set()

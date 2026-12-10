@@ -57,7 +57,15 @@ TOYOTA_PCM_SET_SPEED_HEADROOM_KPH = 7.
 # UI = 1.0457 * internal + 2.73. With 0xB4 / vEgo = 1.021: dial = TOYOTA_DIAL_SLOPE * canonical + offset.
 # Road check: displayed 80 drove canonical 78.4 (dial 86), displayed 100 drove 97.9 (dial 107) (tncr18 f89b54e8e0).
 TOYOTA_DIAL_SLOPE = 1.0457 * 1.021
-TOYOTA_DIAL_OFFSET_KPH = 2.53  # 2.73 measured; -0.2 (2026-09-26) so the dial sits ~0.2 above the set number
+# Offset: 2.73 measured; 2.53 from 2026-09-26 (meant to put the dial ~0.2 above the set number).
+# 2026-12-10, owner: "cruising at a set 105 the dashboard shows 104 - trim it; at every speed the dashboard must read
+# the set speed". Route 00000029 (25 steady 5 s windows at set 105): target 96.0, the car held 95.96 (10/90 %
+# 95.12 / 96.10) - the speed is held to 0.05 km/h, so it is the line, not the cruise. The line put the dial at
+# 105.2 there while the dashboard read 104, i.e. below 105.0: the real dial is 0.2 .. 1.2 lower than the line (the
+# 09-25 pairs were whole numbers, so the fit is only good to about +-0.5). 0.7 lower now, which drives 0.66 km/h
+# faster at every set speed: with the same error the dial then sits about 0.5 above the number instead of on its
+# lower edge, so the ~+-0.4 km/h the car's speed wanders at a steady cruise no longer drops it to the number below.
+TOYOTA_DIAL_OFFSET_KPH = 1.83
 
 # Ceiling base = the PCM set speed on the speedometer model, as tncr1 feeds it in cruiseState.speed
 # (carstate_ext.set_speed_target, owner 2026-10-07): the true speed at which the dash reads the UI set speed + 0.3.
