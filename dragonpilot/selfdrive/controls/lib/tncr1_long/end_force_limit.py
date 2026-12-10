@@ -194,8 +194,21 @@ REL_FLOOR = -0.25          # m/s^2: the lightest landing request
 # stays through the settle as before). Estimated on the recorded stops (dead
 # time 0.45 s + 0.15 s lag): decel at the stop -0.28 -> -0.22 in the median (17:03:49: -0.35 -> -0.27), 0.3 cm farther.
 LAST_T = 0.65              # s to the stop at which the last let-off is sent
-LAST_D = 0.08              # m/s^2 it eases the request by (0.12 in aab621e64, never driven; owner 12-08 after driving the
-                           # earlier landing of d2822beb4: "close to ideal - the final let-off only the very smallest")
+LAST_D = 0.0               # m/s^2 it eases the request by. OFF since 2026-12-10 (0.08 in 379573a1e, 0.12 in aab621e64):
+                           # first road test of 0.08 (route 00000026, fafe902ea, owner: "16:46 the brake is still let go
+                           # before the stop, uncomfortable"). Two of three stops: the landing brought the request to
+                           # -0.25 and this took it on to -0.17 at 1.4-1.6 km/h; 0.45 s later the car's decel went
+                           # -0.9 -> 0.0 with 0.9-1.15 km/h left and it ROLLED for 1.2-1.6 s (-0.37 sent again gave no
+                           # decel either), stopping at 2.72 / 3.04 m. The third stop, where this did not fire, ended at
+                           # -0.25 with -0.33 real, as on 12-08. Why it cannot work as built: (1) on the Cross at
+                           # ~1 km/h a request of -0.25 still slows the car (-0.3..-0.4 real), -0.17 does not at all -
+                           # there is no "a little" in between; (2) it fired on speed / the decel of that moment, which
+                           # was the decel from BEFORE the landing - the landing's own release was still inside the
+                           # brake's 0.45 s dead time. Fired only once the landing has arrived (request steady 0.5 s)
+                           # it would go out on 4 of 45 recorded stops, 0.2-0.3 s before the wheels stop - after the
+                           # stop for the car. The lever that does decide the decel at the stop is WHEN the landing
+                           # value arrives: 45 stops of 12-07/08: < 0.7 s before the stop -0.35..-0.6, 0.7-0.9 s
+                           # -0.12..-0.32, > 1.1 s the car rolls.
 LAST_RATE = 1.0            # m/s^3
 LAST_CEIL = -0.10          # m/s^2: never lighter than this
 LAST_OVER = 0.35           # s: wheels still rolling this long after the stop it was sent for -> it is taken back (once per stop)

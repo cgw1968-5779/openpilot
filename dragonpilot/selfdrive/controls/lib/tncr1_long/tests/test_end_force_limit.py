@@ -21,8 +21,8 @@ def _no_landing_for_the_older_tests(monkeypatch, request):
   # the tests of the line below 2 km/h jump from one speed to the next in a single frame; with the template's taper
   # (2026-11-26) the ceiling is no longer flat there, so such a jump would come off as the release ramp instead
   # the last let-off (LAST_*, 2026-12-08) has its own tests at the end
-  if 'last_let_off' not in request.node.name:
-    monkeypatch.setattr(EFL, 'LAST_D', 0.0)
+  # the last let-off is off since 12-10 (LAST_D 0.0); its own tests run it at the 0.08 it was driven with
+  monkeypatch.setattr(EFL, 'LAST_D', 0.08 if 'last_let_off' in request.node.name else 0.0)
   if 'line' in request.node.name:
     monkeypatch.setattr(EFL, 'END_RELEASE_RATE', 1e3)
 
@@ -379,3 +379,9 @@ def test_last_let_off_is_taken_back_when_the_stop_it_was_sent_for_does_not_come(
   n = int(round((EFL.LAST_T + EFL.LAST_OVER) / 0.01))
   assert e.last == 0.0 and outs[-1] < outs[n - 5] - 0.8 * EFL.LAST_D and outs[-1] == pytest.approx(outs[-50], abs=1e-6)
   assert np.abs(np.diff(outs)).max() <= (EFL.LAST_RATE + EFL.REL_RATE) * 0.01 + 5e-4
+
+
+def test_the_last_let_off_is_off():
+  # 12-10 route 00000026 16:46: taken to -0.17 at 1.6 km/h the Cross lost all its decel and rolled for 1.6 s
+  import importlib
+  assert importlib.reload(EFL).LAST_D == 0.0
