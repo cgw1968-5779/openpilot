@@ -146,7 +146,7 @@ def test_switched_off_the_fixed_values_steer_and_nothing_is_learned_or_written(t
   p = str(tmp_path / "learn.json")
   with open(p, "w") as f:   # what the device has learned so far: left alone
     json.dump({'v_bp': [float(x) for x in CURVE_OUTWARD_V_BP], 'delta': {'left': [0.05] * 7, 'right': [0.05] * 7}}, f)
-  before = open(p).read()
+  before = (tmp_path / "learn.json").read_text()
   lr = CL.CurveBiasLearner(DT, p)
   assert np.allclose(lr.delta['left'], CL.LEARN_FIXED['left']) and np.allclose(lr.delta['right'], CL.LEARN_FIXED['right'])
   assert lr.extra(70.0 / 3.6, RIGHT) == pytest.approx(0.03) and lr.extra(60.0 / 3.6, LEFT) == 0.0
@@ -156,7 +156,7 @@ def test_switched_off_the_fixed_values_steer_and_nothing_is_learned_or_written(t
     curve(lr, 65.0, 0.20)
   assert lr.last is not None and lr.last[3] == 0.0                       # still measured (and logged), step 0
   assert np.allclose(lr.delta['right'], CL.LEARN_FIXED['right']) and not lr.dirty and not wrote
-  assert open(p).read() == before
+  assert (tmp_path / "learn.json").read_text() == before
   for side in ('left', 'right'):
     assert len(CL.LEARN_FIXED[side]) == len(CURVE_OUTWARD_V_BP)
     assert CL.LEARN_RANGE[0] <= min(CL.LEARN_FIXED[side]) and max(CL.LEARN_FIXED[side]) <= CL.LEARN_RANGE[1]
