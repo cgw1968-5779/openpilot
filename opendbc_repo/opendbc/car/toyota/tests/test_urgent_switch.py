@@ -1,6 +1,8 @@
 from types import SimpleNamespace as N
 
-from opendbc.car.toyota.urgent_switch import UrgentSwitch, need_decel
+import pytest
+
+from opendbc.car.toyota.urgent_switch import UrgentSwitch, hard_brake_floor, need_decel
 
 KPH = 1 / 3.6
 
@@ -24,3 +26,19 @@ def test_disengaged_and_need():
   sw = UrgentSwitch(0.03)
   assert not sw.update(100 * KPH, lead(43.8, 94.1, -1.93), True)
   assert need_decel(20.0, 30.0, 20.0, 0.0) == 0.0
+
+
+def test_a_hard_brake_is_not_sent_lighter_than_planned():
+  # route 00000028 12-10 17:48:55: plan -3.46 at 22 km/h, the PID had taken the command to -2.34
+  assert hard_brake_floor(-2.34, -3.46, 22.4 * KPH) == pytest.approx(-3.46)
+  assert hard_brake_floor(-2.54, -3.09, 17.4 * KPH) == pytest.approx(-3.09)
+  assert hard_brake_floor(-3.60, -3.46, 22.4 * KPH) == -3.60            # a firmer command stays
+  assert hard_brake_floor(-1.40, -1.75, 30 * KPH) == pytest.approx(-1.575)   # half way in between -1.5 and -2.0
+
+
+def test_ordinary_stops_and_the_stop_end_are_untouched():
+  for plan in (-1.5, -1.2, -0.8, -0.3, 0.0, 0.5):
+    for v in (3.0, 10.0, 40.0, 100.0):
+      assert hard_brake_floor(plan + 0.4, plan, v * KPH) == plan + 0.4
+  assert hard_brake_floor(-1.0, -2.5, 4.0 * KPH) == -1.0                # below 4 km/h the end layers alone
+  assert hard_brake_floor(-1.0, -2.5, 6.0 * KPH) == pytest.approx(-1.75)

@@ -27,6 +27,9 @@ CUTIN_HW = 1.0          # s
 CUTIN_JUMP = 5.0        # m
 CUTIN_T = 2.0           # s
 CUTIN_NEED = 1.5        # m/s^2
+# a hard brake is not sent lighter than it was planned (hard_brake_floor below)
+HARD_PLAN_BP = [-2.0, -1.5]        # m/s^2 planned: whole .. not at all
+HARD_V_BP = [4.0 / 3.6, 8.0 / 3.6]  # m/s: not at all .. whole (the stop end below this is the end layers' alone)
 
 
 def need_decel(v_ego: float, d_rel: float, v_lead: float, a_lead: float) -> float:
@@ -37,6 +40,26 @@ def need_decel(v_ego: float, d_rel: float, v_lead: float, a_lead: float) -> floa
     dv = v_ego - v_lead
     return dv * dv / (2.0 * max(d_rel - GAP - dv * T_REACT, 0.5))
   return 0.0
+
+
+def hard_brake_floor(cmd: float, plan: float, v_ego: float) -> float:
+  """the send side's own corrections (PID on the car's decel, delivery trim) may not make a hard brake lighter than it
+  was planned. Route 00000028 12-10 17:48:53 (owner: "too close; the onset is soft enough, the middle must brake about
+  0.3 more"): 37 km/h, 22 m, the lead braked -3.7..-4.7 to a stop. The plan went to -3.5 and was sent as is while it sat
+  at ACCEL_MIN (the car gave -4.05); the moment the plan eased to -3.46 at 22 km/h the PID, seeing the car firmer than
+  asked, took the command to -2.34 - 1.1 lighter than the plan - and it stayed 0.2..0.6 lighter down to 10 km/h. The
+  car stopped 2.5 m behind the lead (and rolled on to 1.8 m). Full for a plan of HARD_PLAN_BP[0] or firmer, gone at
+  HARD_PLAN_BP[1] - ordinary stops (plan about -0.5..-1.2) never get here - and gone below HARD_V_BP[0]."""
+  w = _interp(plan, HARD_PLAN_BP, [1.0, 0.0]) * _interp(v_ego, HARD_V_BP, [0.0, 1.0])
+  return cmd + w * min(plan - cmd, 0.0)
+
+
+def _interp(x: float, bp: list, v: list) -> float:
+  if x <= bp[0]:
+    return v[0]
+  if x >= bp[1]:
+    return v[1]
+  return v[0] + (v[1] - v[0]) * (x - bp[0]) / (bp[1] - bp[0])
 
 
 class UrgentSwitch:

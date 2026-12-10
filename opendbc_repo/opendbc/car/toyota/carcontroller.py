@@ -10,7 +10,7 @@ from opendbc.car.secoc import add_mac, build_sync_mac
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.toyota import toyotacan
 from opendbc.car.toyota.auto_hold import AutoBrakeHold, auto_hold_available
-from opendbc.car.toyota.urgent_switch import UrgentSwitch
+from opendbc.car.toyota.urgent_switch import UrgentSwitch, hard_brake_floor
 from types import SimpleNamespace
 # dragonpilot (dpcr, owner 2026-11-06 "copy tncr1's mid/low-speed longitudinal control exactly"): tncr1's send side
 from opendbc.car.toyota.tncr1_send.end_force import end_force_cap
@@ -310,6 +310,7 @@ class CarController(CarControllerBase):
           pcm_accel_cmd = self.delivery_trim.apply(pcm_accel_cmd, CS.out.vEgo, CS.out.standstill, CC.longActive,
                                                    CS.pcm_accel_net, CS.pcm_neutral_force, CS.out.aEgo)  # tncr1 hook
           pcm_accel_cmd = max(actuators.accel, self.params.ACCEL_MIN) if max_brake else pcm_accel_cmd  # dragonpilot hook: urgent brake as is, see above
+          pcm_accel_cmd = hard_brake_floor(pcm_accel_cmd, max(actuators.accel, self.params.ACCEL_MIN), CS.out.vEgo)  # dragonpilot hook
           pcm_accel_cmd = end_force_cap(pcm_accel_cmd, actuators.accel, CS.out.vEgo, CS.out.standstill)  # tncr1 hook
         else:
           self.long_pid.reset()
