@@ -77,8 +77,12 @@ LEARN_SAVE_MIN_T = 20.0      # s between two writes of the file
 # on from it later; the curves are still measured and logged (step 0) to see how the fixed values do.
 LEARN_ON = False
 #                 30    50     60    70    90     100    120 km/h
-LEARN_FIXED = {'left': [0.0, 0.02, 0.0, 0.01, 0.0, 0.0, 0.0],
-               'right': [0.0, 0.04, 0.03, 0.05, 0.015, 0.005, 0.0]}
+# 12-10 evening, first drive with the fixed values (route 00000028, 6631b1b3d), owner: "50-60 km/h curves seem good,
+# 60-70 a little to the outside - correct it a little": 70 km/h -0.02 on both sides (left +0.01 -> -0.01, right
+# +0.05 -> +0.03); 60 km/h and below untouched. About 1-2 cm further in at 65 km/h and 2-4 cm at 70 km/h in an
+# ordinary curve, fading out toward 90 km/h.
+LEARN_FIXED = {'left': [0.0, 0.02, 0.0, -0.01, 0.0, 0.0, 0.0],
+               'right': [0.0, 0.04, 0.03, 0.03, 0.015, 0.005, 0.0]}
 
 
 def _weights(v_ego: float) -> np.ndarray:

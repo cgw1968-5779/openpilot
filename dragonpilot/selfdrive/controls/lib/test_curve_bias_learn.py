@@ -149,8 +149,9 @@ def test_switched_off_the_fixed_values_steer_and_nothing_is_learned_or_written(t
   before = open(p).read()
   lr = CL.CurveBiasLearner(DT, p)
   assert np.allclose(lr.delta['left'], CL.LEARN_FIXED['left']) and np.allclose(lr.delta['right'], CL.LEARN_FIXED['right'])
-  assert lr.extra(70.0 / 3.6, RIGHT) == pytest.approx(0.05) and lr.extra(60.0 / 3.6, LEFT) == 0.0
-  assert lr.extra(80.0 / 3.6, RIGHT) == pytest.approx(0.0325) and lr.extra(70.0 / 3.6, 0.0) == 0.0
+  assert lr.extra(70.0 / 3.6, RIGHT) == pytest.approx(0.03) and lr.extra(60.0 / 3.6, LEFT) == 0.0
+  assert lr.extra(70.0 / 3.6, LEFT) == pytest.approx(-0.01) and lr.extra(65.0 / 3.6, RIGHT) == pytest.approx(0.03)
+  assert lr.extra(80.0 / 3.6, RIGHT) == pytest.approx(0.0225) and lr.extra(70.0 / 3.6, 0.0) == 0.0
   for _ in range(5):
     curve(lr, 65.0, 0.20)
   assert lr.last is not None and lr.last[3] == 0.0                       # still measured (and logged), step 0
