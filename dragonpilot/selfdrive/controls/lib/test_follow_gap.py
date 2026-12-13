@@ -81,7 +81,7 @@ def test_early_light_brake_behind_a_braking_lead_at_speed():
   # route 0000002d 12-13 09:35:37: 99 km/h, 44.6 m (1.62 s), lead 91 km/h braking -1.75, the plan only at -0.3
   fg = G.FollowGap(DT)
   outs = run(fg, 99.4, lead(44.6, 91.2, a=-1.75), -0.30, 20)
-  assert outs[-1] == -G.K_LEAD * 1.75                                 # 0.3 x the lead's decel
+  assert G.K_LEAD == 0.5 and outs[-1] == -G.K_LEAD * 1.75             # half the lead's decel: -0.875
   steps = [x - y for x, y in zip(outs[:-1], outs[1:])]
   assert max(steps) <= G.EARLY_J_ON * DT + 1e-9 and outs[0] <= -0.30  # built from the plan's own brake, smoothly
   # the lead lets go: released smoothly back to the plan

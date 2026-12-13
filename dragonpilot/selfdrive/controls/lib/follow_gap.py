@@ -71,7 +71,8 @@ J_OFF = 0.5             # m/s^3
 F_FULL = 0.2            # shortfall / wanted gap from which the full KP applies
 K_NEAR = 0.2            # KP fraction right at the wanted gap
 # early light brake behind a braking lead at speed (12-13)
-K_LEAD = 0.3                              # of the lead's decel (owner: "start with 0.3")
+K_LEAD = 0.5                              # of the lead's decel (owner 12-13: "start with 0.3", then "0.5" once told
+                                          # that 0.3 changes nothing on 09:35:37: the MPC already brakes that much)
 EARLY_V = [50.0 / 3.6, 60.0 / 3.6]        # m/s: none .. whole
 EARLY_HW = [2.0, 2.4]                     # s time gap: whole .. none
 EARLY_A_LEAD = [-0.5, -0.8]               # m/s^2 aLeadK: none .. whole
