@@ -42,6 +42,16 @@ before these changes; the brake should only start earlier at 40-50 km/h"): repla
 module is now brake-only: no gas cap and no brake at equal speeds or while the gap opens - only a gentle brake
 (KP x closing speed, gain from K_NEAR at the gap to full F_FULL short, <= A_MAX, J_ON / J_OFF) while the car closes
 in on a moving lead inside HW_MIN x v + STOP_DISTANCE. The MPC's own firmer brake always wins (min).
+
+Early light brake behind a braking lead at speed (owner 2026-12-13, after route 0000002d 09:35:37: "it feels as if at
+mid/high speed the system lets the gap run down to a limit and then brakes hard; at speed it should begin a light
+brake before that limit, only not too early" - and on the proposal of 0.7: "start with 0.3"). 09:35:37: 99 km/h,
+44.6 m (1.62 s); from the moment the lead began to brake until the urgent brake switched on 0.8 s later (aLeadK
+-1.75) the plan went only -0.12 -> -0.48 (the MPC builds at about 1 m/s^3), then the urgent brake built to -2.0.
+From EARLY_V up, inside EARLY_HW of time gap, while closing in on a moving lead whose aLeadK is beyond EARLY_A_LEAD,
+the plan brakes at least K_LEAD x aLeadK, built at <= EARLY_J_ON and released at <= EARLY_J_OFF. All three
+conditions fade in (speed, time gap, lead decel), nothing switches. Brake-only, a min with the plan: the gas and the
+following gap are the MPC's own, so the 11-08 see-saw (gas cap) and lag cannot come back through this.
 """
 import numpy as np
 
@@ -60,12 +70,20 @@ J_ON = 0.3              # m/s^3
 J_OFF = 0.5             # m/s^3
 F_FULL = 0.2            # shortfall / wanted gap from which the full KP applies
 K_NEAR = 0.2            # KP fraction right at the wanted gap
+# early light brake behind a braking lead at speed (12-13)
+K_LEAD = 0.3                              # of the lead's decel (owner: "start with 0.3")
+EARLY_V = [50.0 / 3.6, 60.0 / 3.6]        # m/s: none .. whole
+EARLY_HW = [2.0, 2.4]                     # s time gap: whole .. none
+EARLY_A_LEAD = [-0.5, -0.8]               # m/s^2 aLeadK: none .. whole
+EARLY_J_ON = 1.5                          # m/s^3
+EARLY_J_OFF = 1.0                         # m/s^3
 
 
 class FollowGap:
   def __init__(self, dt: float):
     self.dt = dt
     self.brake = 0.0  # >= 0, the gentle brake now applied
+    self.early = 0.0  # >= 0, the early brake behind a braking lead at speed
 
   def update(self, v_ego: float, lead, a_plan: float, off: bool) -> float:
     """Brake earlier only (owner 2026-11-08 16:13, route 00000103): no gas cap - the gas is the MPC's own, so the
@@ -80,6 +98,18 @@ class FollowGap:
         kp = KP * float(np.interp(short / d_min, [0.0, F_FULL], [K_NEAR, 1.0]))
         target = w * float(np.clip(kp * closing, 0.0, A_MAX))
     self.brake = float(np.clip(target, self.brake - J_OFF * self.dt, self.brake + J_ON * self.dt))
-    if self.brake > 0.0:
-      return min(a_plan, -self.brake)
+    early = 0.0
+    if not off and lead is not None and lead.status and lead.vLead >= LEAD_MOVING_V and lead.vLead < v_ego:
+      w_e = (float(np.interp(v_ego, EARLY_V, [0.0, 1.0])) * float(np.interp(lead.dRel / max(v_ego, 1.0), EARLY_HW, [1.0, 0.0]))
+             * float(np.interp(-lead.aLeadK, [-EARLY_A_LEAD[0], -EARLY_A_LEAD[1]], [0.0, 1.0])))
+      early = w_e * K_LEAD * max(-lead.aLeadK, 0.0)
+    if off:
+      self.early = 0.0
+    else:
+      # built from the plan's own brake (not from zero: it must act now, not after catching the plan up)
+      start = max(self.early, min(-a_plan, early))
+      self.early = float(np.clip(early, start - EARLY_J_OFF * self.dt, start + EARLY_J_ON * self.dt))
+    brake = max(self.brake, self.early)
+    if brake > 0.0:
+      return min(a_plan, -brake)
     return a_plan
