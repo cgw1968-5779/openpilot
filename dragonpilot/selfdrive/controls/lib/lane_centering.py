@@ -19,6 +19,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 
 from dragonpilot.selfdrive.controls.lib.curve_bias import curve_demand_weight
 from dragonpilot.selfdrive.controls.lib.curve_bias_learn import CurveBiasLearner, LEARN_FILE
+from dragonpilot.selfdrive.controls.lib.driver_offset import DriverOffset, DRIVER_OFFSET_FILE
 from dragonpilot.selfdrive.controls.lib.lane_choice import LaneChoice
 
 
@@ -187,6 +188,9 @@ class LaneCentering:
     self.dt = dt
     # the learned curve outward fraction (curve_bias_learn.py); kept in its file only when controlsd asks for it
     self.curve_learn = CurveBiasLearner(dt, LEARN_FILE if learn else None)
+    # the lane position the driver set by hand and marked with a triple bookmark (driver_offset.py); same rule for the file
+    self.driver = DriverOffset(dt, DRIVER_OFFSET_FILE if learn else None)
+    self.fit_d = 0.0  # the driver offset the current model frame's fits were made with
     self.offset_filter = FirstOrderFilter(0.0, LANE_CENTER_FILTER_TAU, dt)
     self.heading_filter = FirstOrderFilter(0.0, LANE_CENTER_FILTER_TAU, dt)
     self.width_filter = FirstOrderFilter(0.0, LANE_CENTER_WIDTH_TAU, dt)  # x == 0 until the first confident width
@@ -225,7 +229,8 @@ class LaneCentering:
       self.fit_x = np.asarray(lines[1].x, dtype=float)
       y1, y2 = np.asarray(lines[1].y, dtype=float), np.asarray(lines[2].y, dtype=float)
       m = min(len(y1), len(y2))
-      self.fit_centre = (y1[:m] + y2[:m]) / 2.0  # model y: positive = right (capnp lists do not slice)
+      self.fit_d = self.driver.d
+      self.fit_centre = (y1[:m] + y2[:m]) / 2.0 - self.fit_d  # model y: positive = right (capnp lists do not slice); the driver's offset is positive = left
       self.fits = {}
     n = int(np.sum(self.fit_x <= x_max))
     if n < 4 or n > len(self.fit_centre):
@@ -419,12 +424,28 @@ class LaneCentering:
     return self.output
 
 
+def true_offset(lc: LaneCentering, model_v2) -> float | None:
+  """the car's offset from the true lane-line centre (positive = left) for driver_offset; no side effects (the width
+  filter is update()'s), so it can also be read while the driver steers"""
+  info = lc._frame_info(model_v2) if model_v2 is not None else None
+  if info is None or info[3] is None:
+    return None
+  p_lo, p_hi, width = info[:3]
+  if p_hi < LANE_CENTER_MIN_LINE_PROB or p_lo < LANE_CENTER_MIN_OTHER_PROB or not (LANE_CENTER_WIDTH_RANGE[0] <= width <= LANE_CENTER_WIDTH_RANGE[1]):
+    return None
+  if lc.width_filter.x > 0.0 and abs(width - lc.width_filter.x) > LANE_CENTER_WIDTH_TOL:
+    return None
+  return info[3][0] + lc.fit_d
+
+
 def apply_lane_centering(lc: LaneCentering, desired_curvature: float, model_v2, CS, lat_active: bool,
-                         curvature: float = 0.0) -> float:
+                         curvature: float = 0.0, bookmark: bool = False) -> float:
   """controlsd hook: the model's (curve-biased) desired curvature plus the centering correction while lateral is
   active; always updated so the correction winds down / resets when inactive. curvature: the car's actual curvature
   (controlsd's, for the lane choice's aim point)."""
   lane_changing = model_v2 is not None and model_v2.meta.laneChangeState != 0
+  lc.driver.update(CS.vEgo, desired_curvature, true_offset(lc, model_v2), lat_active, CS.steeringPressed,
+                   CS.leftBlinker or CS.rightBlinker or lane_changing or lc.choice.active, bookmark)
   # dpcr 11-10: the centering now runs from 30 km/h, inside the lane choice's 15-70 km/h; while the lane choice steers
   # to another lane the centering hands back as in a lane change (it would pull to the model's lane)
   corr = lc.update(model_v2, CS.vEgo, lat_active, CS.steeringPressed, 0.0, desired_curvature, lane_changing or lc.choice.active)
