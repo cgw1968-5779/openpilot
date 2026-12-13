@@ -81,8 +81,14 @@ LEARN_ON = False
 # 60-70 a little to the outside - correct it a little": 70 km/h -0.02 on both sides (left +0.01 -> -0.01, right
 # +0.05 -> +0.03); 60 km/h and below untouched. About 1-2 cm further in at 65 km/h and 2-4 cm at 70 km/h in an
 # ordinary curve, fading out toward 90 km/h.
-LEARN_FIXED = {'left': [0.0, 0.02, 0.0, -0.01, 0.0, 0.0, 0.0],
-               'right': [0.0, 0.04, 0.03, 0.03, 0.015, 0.005, 0.0]}
+# 12-13 (route 0000002f, bookmark 10:20:13, f63cc5927; curves at 87-100 km/h on both sides in the two minutes before
+# it), owner: "in a curve the car first aims at a line further out and then takes the curve a little to the outside;
+# at high speed take the outward offset back by the smallest step, not so far out": 90 / 100 / 120 km/h -0.02 on
+# both sides (left 0 -> -0.02; right +0.015 / +0.005 / 0 -> -0.005 / -0.015 / -0.02); 70 km/h and below untouched
+# (80 km/h gets half by interpolation). Total outward fraction at 100 km/h 0.22 / 0.225 -> 0.20 / 0.205: about
+# 1.5-3 cm further in at R 2000-1000 m, on the entry (where the offset leads the curve) as well as in it.
+LEARN_FIXED = {'left': [0.0, 0.02, 0.0, -0.01, -0.02, -0.02, -0.02],
+               'right': [0.0, 0.04, 0.03, 0.03, -0.005, -0.015, -0.02]}
 
 
 def _weights(v_ego: float) -> np.ndarray:
