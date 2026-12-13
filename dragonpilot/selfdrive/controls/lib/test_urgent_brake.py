@@ -27,11 +27,13 @@ def test_normal_following_and_a_firm_lead_brake_do_not_switch():
   # 58 km/h, 2.5 s gap (40.3 m), lead braking -2.0 from the same speed: need ~1.3 (at 1.8 s this is the f8 regime)
   assert ub.update(58 * KPH, lead(40.3, 58, -2.0), -1.2, False) == -1.2
   # steady following / lead faster
+  ub = U.UrgentBrake(DT)
   assert ub.update(58 * KPH, lead(29.5, 58, 0.0), 0.1, False) == 0.1
   # below 40 km/h never
   ub = U.UrgentBrake(DT)
   ub.switch.prev_d = 8.3                                                  # tracked before (not a cut-in)
-  assert ub.update(35 * KPH, lead(8.0, 10, -3.0), -2.5, False) == -2.5
+  assert -2.65 - 1e-6 <= ub.update(35 * KPH, lead(8.0, 10, -3.0), -2.5, False) <= -2.5   # only the required-decel floor's build
+  assert not ub.active
   assert not ub.active
 
 
@@ -64,7 +66,8 @@ def test_f8_regime_switches_earlier():
   # same lead decel with a 2.5 s gap, or at 45 km/h: not the regime
   for v, d in ((58.4, 40.6), (45.0, 20.0)):
     ub = U.UrgentBrake(DT)
-    assert ub.update(v * KPH, lead(d, v - 7, -1.75), -0.5, False) == -0.5
+    assert -0.65 - 1e-6 <= ub.update(v * KPH, lead(d, v - 7, -1.75), -0.5, False) <= -0.5   # only the required-decel floor's build
+    assert not ub.active
 
 
 def test_cut_in_skips_the_soft_start():
@@ -146,3 +149,85 @@ def test_a_rising_need_still_gets_the_fast_build_and_the_full_brake():
   for _ in range(20):
     out = ub.update(58 * KPH, lead(22.0, 40.0, -4.5), -1.0, False)
   assert ub.switch.need >= U.NEED_FULL and out == U.ACCEL_MIN
+
+
+def test_1213_1107_a_braking_lead_gets_the_required_decel_before_the_plan_catches_up():
+  # route 00000030 11:07: 28 km/h, 16 m, the lead's radar speed falling 1.7 m/s^2 while aLeadK still says -0.6
+  ub = U.UrgentBrake(0.05)
+  v_lead, a = 28.0, -0.2
+  for _ in range(16):   # 0.8 s
+    v_lead -= 1.7 * 3.6 * 0.05
+    a = ub.update(28.0 / 3.6, lead(16.0, v_lead, a=-0.6), -0.2, False)
+  assert not ub.switch.active
+  assert -1.3 < a < -0.7                      # the plan alone: -0.2
+  # builds without a step
+  ub = U.UrgentBrake(0.05)
+  v_lead, prev = 28.0, -0.2
+  for _ in range(16):
+    v_lead -= 1.7 * 3.6 * 0.05
+    a = ub.update(28.0 / 3.6, lead(16.0, v_lead, a=-0.6), -0.2, False)
+    assert prev - a <= U.FLOOR_J_ON * 0.05 + 1e-6
+    prev = a
+
+
+def test_the_floor_is_never_lighter_than_the_plan_and_leaves_a_steady_lead_alone():
+  ub = U.UrgentBrake(0.05)
+  for _ in range(40):
+    assert ub.update(60.0 / 3.6, lead(40.0, 60.0, a=-0.3), -0.15, False) == -0.15   # a lead barely slowing: no floor
+  ub = U.UrgentBrake(0.05)
+  v_lead = 30.0
+  for _ in range(20):
+    v_lead -= 2.0 * 3.6 * 0.05
+    assert ub.update(30.0 / 3.6, lead(16.0, v_lead, a=-2.0), -3.0, False) == -3.0   # the plan is already firmer
+
+
+def test_the_floor_is_gone_at_the_stop_end_and_eases_out_slowly():
+  ub = U.UrgentBrake(0.05)
+  v_lead = 8.0
+  for _ in range(20):
+    v_lead = max(v_lead - 1.5 * 3.6 * 0.05, 0.0)
+    assert ub.update(7.0 / 3.6, lead(5.0, v_lead, a=-1.5), -0.4, False) == -0.4     # below FLOOR_V_BP[0]: stop_approach's
+  ub = U.UrgentBrake(0.05)
+  v_lead = 28.0
+  for _ in range(16):
+    v_lead -= 1.7 * 3.6 * 0.05
+    a = ub.update(28.0 / 3.6, lead(16.0, v_lead, a=-1.7), -0.2, False)
+  a2 = ub.update(28.0 / 3.6, lead(16.0, v_lead, a=0.0, status=False), -0.2, False)   # lead lost: reset, the plan
+  assert a2 == -0.2
+  ub = U.UrgentBrake(0.05)
+  v_lead = 28.0
+  for _ in range(16):
+    v_lead -= 1.7 * 3.6 * 0.05
+    a = ub.update(28.0 / 3.6, lead(16.0, v_lead, a=-1.7), -0.2, False)
+  for _ in range(12):   # the lead stops braking: the floor eases at FLOOR_J_OFF, no drop
+    a_next = ub.update(28.0 / 3.6, lead(16.0, v_lead, a=0.0), -0.2, False)
+    assert a_next - a <= U.FLOOR_J_OFF * 0.05 + 1e-6
+    a = a_next
+
+
+def test_the_floor_ignores_a_radar_track_switch_a_highway_lead_and_speed_noise():
+  def tl(d, v_kph, a, tid):
+    x = lead(d, v_kph, a=a)
+    x.radarTrackId = tid
+    return x
+  # 110 km/h: the lead track switches to a slower car further ahead (speed 115 -> 106 in one frame): not a brake
+  ub = U.UrgentBrake(0.05)
+  for i in range(20):
+    assert ub.update(110 * KPH, tl(118.0, 115, -0.4, 7), 0.03, False) == 0.03
+  for i in range(20):
+    assert ub.update(110 * KPH, tl(99.0 - 0.05 * i, 106, -0.4, 9), 0.03, False) == 0.03
+  # the same track id but a distance step the closing speed does not explain: the window starts again
+  ub = U.UrgentBrake(0.05)
+  for i in range(20):
+    ub.update(110 * KPH, tl(118.0, 115, -0.4, 7), 0.03, False)
+  assert ub.update(110 * KPH, tl(99.0, 106, -0.4, 7), 0.03, False) == 0.03
+  # a highway lead touching its brake (-1.0 at 100 km/h: 27 s from standing): no floor
+  ub = U.UrgentBrake(0.05)
+  v_lead = 100.0
+  for i in range(20):
+    v_lead -= 1.0 * 3.6 * 0.05
+    assert ub.update(100 * KPH, tl(45.0, v_lead, -1.0, 3), -0.3, False) == -0.3
+  # speed noise while the radar's own estimate shows no brake
+  ub = U.UrgentBrake(0.05)
+  for i in range(40):
+    assert ub.update(30 * KPH, tl(16.0, 30.0 - (2.0 if i % 9 == 8 else 0.0), 0.0, 3), -0.1, False) == -0.1

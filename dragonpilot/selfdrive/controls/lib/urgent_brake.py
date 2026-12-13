@@ -58,10 +58,34 @@ Replayed on the records (ol2.py, open loop): 09:35:37 plan peak -1.99 -> -1.71, 
 about -2.37 -> -2.0; 12-08 09:14:55 unchanged (-2.47: there the MPC's own plan leads). f8 00:39 (f8v.py): min gap
 3.32 -> 3.01 m with the slower build alone on a car that gives exactly the request; with the 1.16 the car really
 gives, closed-loop need: 3.72 -> 3.58 m.
-"""
+A required-decel floor below the switch (owner 2026-12-13, route 00000030 11:07:11: "already quite good, but it still
+feels too heavy and not linear; it should firm up around 30 km/h, not only below 20" -> "simply a little firmer around
+30; below 20 it then naturally does not brake so hard"). Following at 30 km/h, 16.5 m (2.0 s); the lead braked -2.3 to
+a stop. The MPC's plan was -0.21 at 28.0 km/h while the lead's radar speed was already falling 1.7 m/s^2 (aLeadK still
+-0.5..-0.8), -1.01 at 26.6, then it had to catch up: -2.29 at 17-18 km/h (car -2.69). The switch never came on (need
+below NEED_ON). The decel that stops GAP behind where the lead will stop was 0.9 at 28 km/h and 1.2-1.5 after.
+While the lead brakes the plan is now not lighter than that decel:
+  floor = w(lead decel) x w(v) x v^2 / (2 (dRel + vLead^2 / (2 |aLead|) - GAP))
+  aLead = the firmer of aLeadK and the slope of the radar vLead over FLOOR_WIN (aLeadK lags a hard brake by ~0.5 s)
+  w(lead decel): 0 at FLOOR_A_BP[0], whole at FLOOR_A_BP[1]; w(v): whole above FLOOR_V_BP[1], gone at FLOOR_V_BP[0] -
+  the stop end stays with stop_approach, and crawling in a queue is not touched; w(time until the lead stands at its
+  present decel): whole up to FLOOR_T_BP[0], gone from FLOOR_T_BP[1] - "the lead brakes to a stop" is only assumed of
+  a lead that is about to (11:07: 3.6-5 s; a highway lead touching its brake at 100 km/h, -1.0: 27 s, no floor - the
+  09:35 / 10:14 / 10:33 highway events of this day replay with the floor at 0 before the switch). Not while the urgent brake is on or handing back.
+It builds at FLOOR_J_ON, eases at FLOOR_J_OFF, and only ever makes the plan firmer. No factor on the need: 1.2 x need
+with no low-speed fade stopped ordinary lead stops at 6.3-7.4 m and queue crawls at up to 7.8 m (rejected).
+Closed loop on the 11:07 lead (dsim_cr, six seeds), car decel by speed band 30-27 / 27-23 / 23-18 / 18-12 / 12-6 km/h:
+-0.58 / -1.70 / -2.61 / -2.28 / -1.57 -> -0.83 / -1.65 / -1.92 / -1.73 / -1.17; car peak -2.75 -> -2.32.
+Scenario regression (dscen_l): a lead stopping from 40 km/h at -1.0: peak sent -1.67 / -1.52 -> -1.45 / -1.41, stop gap
+3.60 / 3.57 -> 3.72 / 3.62 m; at -1.5: -2.16 / -2.38 -> -1.50 / -1.53, 3.35 / 3.78 -> 3.06 / 3.77 m (one stop with
+-0.55 at the stop instant, was -0.21); at -2.5: -2.38 / -2.45 -> -2.08 / -2.13; queue crawl, launch and gas-creep
+stops identical. Six hard lead stops (hb.py, lead -2.5..-4.5): stop gaps 3.52-3.64 m as before.
+Open loop on this day's records above 50 km/h (30.7 min, hwchk.py): the floor is firmer than the logged plan for 3.2 s
+in all, at most 0.91 (a lead 87 m ahead braking -1.7 from 34 km/h while we do 54: -1.0 where the plan had -0.1..-0.45);
+before the track / distance-step reset and the aLeadK condition below it was 43 s of radar track switches."""
 
 from opendbc.car.interfaces import ACCEL_MIN
-from opendbc.car.toyota.urgent_switch import UrgentSwitch
+from opendbc.car.toyota.urgent_switch import UrgentSwitch, GAP
 import numpy as np
 
 SOFT_T = 0.1            # s
@@ -73,6 +97,13 @@ NEED_FULL = 2.75        # m/s^2 ... and from this need the full ACCEL_MIN, one s
 DELIVER = 1.16          # the car's decel per m/s^2 of this brake (sent as is): the brake built toward is need / DELIVER
 J_EASE = 2.0            # m/s^3 while the need falls
 J_HANDBACK = 2.0        # m/s^3
+FLOOR_A_BP = [0.5, 1.0]             # m/s^2 of lead decel: no floor .. the whole required decel
+FLOOR_WIN = 0.4                     # s: the lead's decel is also read from its radar speed over this window
+FLOOR_V_BP = [8.0 / 3.6, 15.0 / 3.6]  # m/s: gone .. whole (the stop end is stop_approach's)
+FLOOR_T_BP = [6.0, 12.0]            # s until the lead stands at its present decel: whole .. gone
+FLOOR_D_STEP = 1.0                  # m: a distance step beyond the closing speed = another lead
+FLOOR_J_ON = 3.0                    # m/s^3
+FLOOR_J_OFF = 1.0                   # m/s^3
 
 
 class UrgentBrake:
@@ -84,8 +115,44 @@ class UrgentBrake:
     self.a = 0.0
     self.t_on = 0.0         # time since switching on
     self.soft = True        # this switch-on starts soft
+    self.floor = 0.0        # the required-decel floor now (positive = brake)
+    self.v_lead_hist: list[float] = []  # radar lead speed of the last FLOOR_WIN
+    self.lead_key = None    # radar track the window belongs to
+    self.lead_d = None      # its last distance
 
   def update(self, v_ego: float, lead, a_plan: float, off: bool) -> float:
+    return self._floor(v_ego, lead, self._urgent(v_ego, lead, a_plan, off), off)
+
+  def _floor(self, v_ego: float, lead, a: float, off: bool) -> float:
+    """while the lead brakes, not lighter than the decel that stops GAP behind where it will stop"""
+    if off or lead is None or not bool(lead.status):
+      self.v_lead_hist, self.floor, self.lead_d = [], 0.0, None
+      return a
+    n = int(round(FLOOR_WIN / self.dt))
+    # the speed slope is only read along ONE lead: a new radar track, or a distance step the closing speed does not
+    # explain, starts the window again (a track switch at 110 km/h read as a -6 m/s^2 "brake" otherwise)
+    key = getattr(lead, 'radarTrackId', -1)
+    if key != self.lead_key or (self.lead_d is not None and abs(lead.dRel - self.lead_d - (lead.vLead - v_ego) * self.dt) > FLOOR_D_STEP):
+      self.v_lead_hist = []
+    self.lead_key, self.lead_d = key, lead.dRel
+    self.v_lead_hist.append(lead.vLead)
+    if len(self.v_lead_hist) > n + 1:
+      self.v_lead_hist.pop(0)
+    a_fast = (self.v_lead_hist[-1] - self.v_lead_hist[0]) / ((len(self.v_lead_hist) - 1) * self.dt) if len(self.v_lead_hist) > n else 0.0
+    # ...and only sharpens a brake the radar's own estimate already shows (speed noise alone is not a brake)
+    a_lead = min(lead.aLeadK, a_fast) if lead.aLeadK <= -0.5 * FLOOR_A_BP[0] else lead.aLeadK
+    need = 0.0
+    if a_lead < -FLOOR_A_BP[0] and lead.vLead < v_ego + 0.5:
+      need = v_ego * v_ego / (2.0 * max(lead.dRel + lead.vLead ** 2 / (2.0 * -a_lead) - GAP, 0.5))
+      need *= float(np.interp(lead.vLead / -a_lead, FLOOR_T_BP, [1.0, 0.0]))  # a lead that is really stopping
+    if self.active or self.handback:
+      need = 0.0  # the urgent brake shapes its own
+    target = min(need * float(np.interp(-a_lead, FLOOR_A_BP, [0.0, 1.0])) * float(np.interp(v_ego, FLOOR_V_BP, [0.0, 1.0])), -ACCEL_MIN)
+    start = max(self.floor, min(-a, target))  # from the brake already there: no step when the floor takes over
+    self.floor = float(np.clip(target, start - FLOOR_J_OFF * self.dt, start + FLOOR_J_ON * self.dt))
+    return min(a, -self.floor) if self.floor > 0.0 else a
+
+  def _urgent(self, v_ego: float, lead, a_plan: float, off: bool) -> float:
     on_now = self.switch.update(v_ego, lead, off)
     if off:
       self.active = self.handback = False
