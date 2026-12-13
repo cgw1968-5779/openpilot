@@ -49,7 +49,13 @@ def hard_brake_floor(cmd: float, plan: float, v_ego: float) -> float:
   at ACCEL_MIN (the car gave -4.05); the moment the plan eased to -3.46 at 22 km/h the PID, seeing the car firmer than
   asked, took the command to -2.34 - 1.1 lighter than the plan - and it stayed 0.2..0.6 lighter down to 10 km/h. The
   car stopped 2.5 m behind the lead (and rolled on to 1.8 m). Full for a plan of HARD_PLAN_BP[0] or firmer, gone at
-  HARD_PLAN_BP[1] - ordinary stops (plan about -0.5..-1.2) never get here - and gone below HARD_V_BP[0]."""
+  HARD_PLAN_BP[1] - ordinary stops (plan about -0.5..-1.2) never get here - and gone below HARD_V_BP[0].
+
+  `plan` is the plan AFTER the send side's soft brake onset (carcontroller's prev_accel), not the raw plan (12-13, route
+  0000002c 09:20:02, owner: "a car cut in far ahead, the first brake was far too hard"): for two frames the radar lead
+  was a standing roadside track at 46 m, the plan stepped -0.57 -> -2.94 in one frame and came back over 1 s; floored
+  to the raw plan the command stepped to -2.94 at once (car -2.6, 48 -> 41 km/h) where the onset alone sends -1.36.
+  The onset is the plan's own shaping, not a correction to undo; in the 12-10 event the two were equal (-3.46)."""
   w = _interp(plan, HARD_PLAN_BP, [1.0, 0.0]) * _interp(v_ego, HARD_V_BP, [0.0, 1.0])
   return cmd + w * min(plan - cmd, 0.0)
 

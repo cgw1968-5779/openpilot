@@ -42,3 +42,13 @@ def test_ordinary_stops_and_the_stop_end_are_untouched():
       assert hard_brake_floor(plan + 0.4, plan, v * KPH) == plan + 0.4
   assert hard_brake_floor(-1.0, -2.5, 4.0 * KPH) == -1.0                # below 4 km/h the end layers alone
   assert hard_brake_floor(-1.0, -2.5, 6.0 * KPH) == pytest.approx(-1.75)
+
+
+def test_the_floor_follows_the_plan_after_the_soft_onset_not_the_raw_plan():
+  # route 0000002c 12-13 09:20:02: raw plan -2.94 in one frame (a radar ghost), the soft onset had the command at -0.58:
+  # carcontroller hands the floor the onset's value, so nothing is added
+  assert hard_brake_floor(-0.58, -0.58, 48.4 * KPH) == -0.58
+  assert hard_brake_floor(-1.30, -1.36, 44.0 * KPH) == -1.30               # the onset's peak there: below the hard range
+  import inspect
+  from opendbc.car.toyota import carcontroller
+  assert "hard_brake_floor(pcm_accel_cmd, self.prev_accel, CS.out.vEgo)" in inspect.getsource(carcontroller)
