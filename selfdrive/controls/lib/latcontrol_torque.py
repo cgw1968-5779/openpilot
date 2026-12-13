@@ -3,8 +3,8 @@ import numpy as np
 from collections import deque
 
 from cereal import log
-from dragonpilot.selfdrive.controls.lib.lat_torque_tune import LAT_TORQUE_KI  # dragonpilot hook
-from opendbc.car.lateral import FRICTION_THRESHOLD, get_friction
+from dragonpilot.selfdrive.controls.lib.lat_torque_tune import LAT_TORQUE_KI, LAT_FRICTION_THRESHOLD as FRICTION_THRESHOLD  # dragonpilot hook: 0.15 (stock 0.2)
+from opendbc.car.lateral import get_friction
 from openpilot.common.constants import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
