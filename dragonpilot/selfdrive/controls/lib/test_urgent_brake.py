@@ -94,7 +94,7 @@ def test_fe_1417_cut_in_lead_slowing_brakes_in_proportion():
   assert outs[1] >= -0.21 - 2 * U.SOFT_J * DT - 1e-9                # first 0.1 s soft
   need = ub.switch.need
   assert 1.7 < need < 2.2
-  assert abs(outs[-1] + need) < 0.05                               # settles at the need itself
+  assert abs(outs[-1] + need / U.DELIVER) < 0.05                   # settles where the car's own decel is the need
   assert min(outs) > U.ACCEL_MIN + 0.5
   steps = [outs[i] - outs[i + 1] for i in range(len(outs) - 1)]
   assert max(steps) <= 15.0 * DT + 1e-9                           # built at <= J(need)
@@ -120,9 +120,29 @@ def test_1208_0914_no_step_at_the_full_brake_need():
   n1, o1 = settled(30.0)
   n2, o2 = settled(28.9)
   assert 2.3 < n1 < U.NEED_PROP < n2 < 2.6
-  assert abs(o1 + n1) < 1e-6
+  assert abs(o1 + n1 / U.DELIVER) < 1e-6   # the car answers this brake with DELIVER x the request
   assert o1 - 0.5 < o2 < o1
   # and never lighter than the plan
   ub = U.UrgentBrake(DT)
   outs = [ub.update(54.4 * KPH, lead(30.0, 40.9, -2.35), -2.47, False) for _ in range(10)]
   assert min(outs) <= -2.47 and all(o <= -2.47 + 1e-9 for o in outs)
+
+
+def test_1213_0935_a_moderate_need_builds_slowly_and_the_car_gets_the_need():
+  # route 0000002d 12-13 09:35:37: 99 km/h, 44.6 m, lead 91 km/h, aLeadK -1.75..-1.9 -> regime on, need 1.8..2.0. The
+  # plan went -0.82 -> -1.95 in 0.15 s (9.8 m/s^3) and the car gave -2.37. Now 3 m/s^3 toward need / DELIVER.
+  ub = U.UrgentBrake(DT)
+  outs = [ub.update(99.4 * KPH, lead(44.6, 91.2, -1.85), -0.48, False) for _ in range(30)]
+  assert ub.active and 1.8 < ub.switch.need < 2.0
+  steps = [a - b for a, b in zip(outs[:-1], outs[1:])]
+  assert max(steps) <= 3.0 * DT + 1e-9                      # never faster than the soft start / 3 m/s^3
+  assert abs(outs[-1] + ub.switch.need / U.DELIVER) < 1e-6
+  assert outs[4] > -1.3 and outs[12] < -1.6                 # 0.25 s after switching on still building (was -1.95), there by 0.6 s
+
+
+def test_a_rising_need_still_gets_the_fast_build_and_the_full_brake():
+  assert float(U.np.interp(2.5, U.J_NEED_BP, U.J_NEED_V)) == 15.0
+  ub = U.UrgentBrake(DT)
+  for _ in range(20):
+    out = ub.update(58 * KPH, lead(22.0, 40.0, -4.5), -1.0, False)
+  assert ub.switch.need >= U.NEED_FULL and out == U.ACCEL_MIN

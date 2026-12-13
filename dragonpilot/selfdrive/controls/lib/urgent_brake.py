@@ -43,6 +43,21 @@ lighter than the plan. 09:14:55 replayed on the record: peak -2.97 -> -2.47 (the
 12.4 -> 5.8 m/s^3, gap 0.5 m closer (27.0 -> about 26.5 m); closed loop -2.58, 7.7 m/s^3. f8 00:39 (f8.py, the need
 the radar gave): min gap 3.54 -> 3.32 m, the full brake 0.08 s later. Tried and left out: a slower J below need 2.5
 (6 m/s^3) - nothing more on 09:14:55 once the factor is gone, and f8 00:39 loses another 0.8 m (2.53 m).
+
+A slower build while the need is moderate, and the car's own decel = the need (owner 2026-12-13, route 0000002d
+09:35:37: "another uncomfortable hard brake on the highway; the first brake as light as possible but as brief as
+possible, then it should firm up as needed"). 99 km/h, 44.6 m (1.62 s), the lead braked -1.9 for about 1 s (97 -> 87
+km/h): the regime switched on, need 1.8..2.0; after the 0.1 s soft start the plan went -0.82 -> -1.95 in 0.15 s
+(9.8 m/s^3) and held -2.0 for 0.5 s; the car gave -2.37 and lost 16 km/h, the gap never under 41 m.
+- J_NEED: 3 m/s^3 up to a need of 2.0, from there the line to 15 at 2.5 as before (was 6 at 1.5 .. 15 at 2.5): a
+  moderate need is reached in about 0.5 s instead of 0.25 s; a need that keeps rising still gets the fast build.
+- DELIVER 1.16: this brake is sent as is (no PID), and the car answers it with 1.16-1.18 x the request (-2.0 ->
+  -2.37 here, -2.97 -> -3.41 on 12-08, -3.5 -> -4.05 on 12-10 17:48). Up to NEED_PROP the brake built toward is
+  need / DELIVER, so the car's decel is the need; the line from there to ACCEL_MIN at NEED_FULL ends where it did.
+Replayed on the records (ol2.py, open loop): 09:35:37 plan peak -1.99 -> -1.71, fastest build 9.8 -> 3.0 m/s^3, car
+about -2.37 -> -2.0; 12-08 09:14:55 unchanged (-2.47: there the MPC's own plan leads). f8 00:39 (f8v.py): min gap
+3.32 -> 3.01 m with the slower build alone on a car that gives exactly the request; with the 1.16 the car really
+gives, closed-loop need: 3.72 -> 3.58 m.
 """
 
 from opendbc.car.interfaces import ACCEL_MIN
@@ -51,10 +66,11 @@ import numpy as np
 
 SOFT_T = 0.1            # s
 SOFT_J = 3.0            # m/s^3 (-0.3 in the first 0.1 s)
-J_NEED_BP = [1.5, 2.5]  # m/s^2 need
-J_NEED_V = [6.0, 15.0]  # m/s^3 build after the soft start
+J_NEED_BP = [2.0, 2.5]  # m/s^2 need (12-13: 1.5 .. 2.5)
+J_NEED_V = [3.0, 15.0]  # m/s^3 build after the soft start (12-13: 6 .. 15)
 NEED_PROP = 2.5         # m/s^2: up to this need the brake built toward is the need itself ...
 NEED_FULL = 2.75        # m/s^2 ... and from this need the full ACCEL_MIN, one straight line between (no step)
+DELIVER = 1.16          # the car's decel per m/s^2 of this brake (sent as is): the brake built toward is need / DELIVER
 J_EASE = 2.0            # m/s^3 while the need falls
 J_HANDBACK = 2.0        # m/s^3
 
@@ -89,7 +105,7 @@ class UrgentBrake:
       elif self.t_on <= SOFT_T + 1e-9:
         self.a = self.a - SOFT_J * self.dt  # the soft start
       else:
-        target = max(ACCEL_MIN, -float(np.interp(need, [0.0, NEED_PROP, NEED_FULL], [0.0, NEED_PROP, -ACCEL_MIN])))
+        target = max(ACCEL_MIN, -float(np.interp(need, [0.0, NEED_PROP, NEED_FULL], [0.0, NEED_PROP / DELIVER, -ACCEL_MIN])))
         if self.a > target:
           self.a = max(target, self.a - float(np.interp(need, J_NEED_BP, J_NEED_V)) * self.dt)
         else:
