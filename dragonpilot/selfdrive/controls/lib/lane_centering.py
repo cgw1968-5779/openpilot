@@ -22,6 +22,7 @@ import numpy as np
 
 from openpilot.common.filter_simple import FirstOrderFilter
 
+from dragonpilot.selfdrive.controls.lib.curve_bias_learn import CurveBiasLearner, LEARN_FILE
 from dragonpilot.selfdrive.controls.lib.lane_choice import LaneChoice
 
 
@@ -235,6 +236,12 @@ LINE_OUT_V_BP = [85.0 / 3.6, 100.0 / 3.6]  # m/s
 LINE_OUT_FRAC_V = [0.0, 0.0]   # dppb (owner 2026-11-15): 0.08 -> 0. The dpcr outward fraction (for the Cross cutting the inside) pushed
                                # the Altis outward: route 1c6 > 85 km/h curves sat 0-6 cm outward (no inside cutting), the
                                # driver pushing inward at 21:07 / 21:11. The code stays for dpcr parity.
+# the learned curve offset (curve_bias_learn.py, metres toward the outside per side and speed) shifts the pursued
+# line: faded in with the lane's own curvature ahead (no step at the straight / curve edge or through an S-bend), with
+# the speed from just below the learner's 50 km/h, and smoothed
+LEARN_SHIFT_K_BP = [3e-4, 6e-4]            # 1/m: |lane-centre curvature| ahead (the learner's curves start at 6e-4)
+LEARN_SHIFT_V_BP = [45.0 / 3.6, 50.0 / 3.6]  # m/s
+LEARN_SHIFT_TAU = 0.5                      # s
 LINE_OUT_K_BP = [1e-4, 3e-4]               # 1/m: |lane-centre curvature| (centre fit) over which the fraction fades in;
                                            # not the pursuit's own curvature (it wiggles +-0.26e-3 on straights)
 LINE_W_RISE = 0.5           # 1/s: 2 s to take over
@@ -262,8 +269,12 @@ LINE_CENTRE_SHIFT = 0.05    # m, + = right: dppb holds the Altis's own position 
 
 
 class LaneCentering:
-  def __init__(self, dt: float):
+  def __init__(self, dt: float, learn: bool = False):
     self.dt = dt
+    # the learned curve offset (curve_bias_learn.py); kept in its file only when controlsd asks for it
+    self.curve_learn = CurveBiasLearner(dt, LEARN_FILE if learn else None)
+    self.lane_ks = 0.0      # signed curvature of the lane centre ahead (+ = right)
+    self.learn_shift = 0.0  # m, + = right: the learned curve offset now in the target
     self.offset_filter = FirstOrderFilter(0.0, LANE_CENTER_FILTER_TAU, dt)
     self.heading_filter = FirstOrderFilter(0.0, LANE_CENTER_FILTER_TAU, dt)
     self.width_filter = FirstOrderFilter(0.0, LANE_CENTER_WIDTH_TAU, dt)  # x == 0 until the first confident width
@@ -369,7 +380,8 @@ class LaneCentering:
     _, fit = self.centre_fit(model_v2, xd + look + LINE_FIT_MARGIN)
     if fit is None:
       return None
-    self.lane_k = abs(2.0 * float(fit[0]))  # |curvature| of the lane centre ahead
+    self.lane_ks = 2.0 * float(fit[0])
+    self.lane_k = abs(self.lane_ks)  # |curvature| of the lane centre ahead
     y_d, psi_d = self.predicted_pose(v_ego)
     x = xd + look
     dy = float((fit[0] * x + fit[1]) * x + fit[2]) - y_d - psi_d * look
@@ -475,6 +487,14 @@ class LaneCentering:
     self.v_ego = v_ego
     low = float(np.interp(v_ego, LOW_V_BP, [1.0, 0.0]))  # 1 below 50 km/h, 0 from 70 (old values exactly)
     self.shift = LINE_CENTRE_SHIFT + low * (LOW_SHIFT - LINE_CENTRE_SHIFT)
+    # the learned curve offset: outside of a right curve is to the left. Only while the lines are being read (the
+    # curvature ahead is theirs); otherwise it eases back to 0
+    out = 0.0
+    if self.last_meas is not None and not lane_changing:
+      out = (self.curve_learn.outward(v_ego, self.lane_ks) * float(np.interp(self.lane_k, LEARN_SHIFT_K_BP, [0.0, 1.0]))
+             * float(np.interp(v_ego, LEARN_SHIFT_V_BP, [0.0, 1.0])))
+    self.learn_shift += (-out * (1.0 if self.lane_ks > 0.0 else -1.0) - self.learn_shift) * min(self.dt / LEARN_SHIFT_TAU, 1.0)
+    self.shift += self.learn_shift
     self.k_gate = max(self.lane_k, abs(model_curvature) if model_curvature is not None else 0.0)
     gate = self._straight_gate(v_ego)
     meas = self.measure(model_v2) if active and not steering_pressed and not lane_changing and v_ego > LINE_MIN_SPEED else None
@@ -532,6 +552,9 @@ def apply_lane_centering(lc: LaneCentering, desired_curvature: float, model_v2, 
   # dppb 11-10: the centering now runs from 30 km/h, inside the lane choice's 15-70 km/h; while the lane choice steers
   # to another lane the centering hands back as in a lane change (it would pull to the model's lane)
   corr = lc.update(model_v2, CS.vEgo, lat_active, CS.steeringPressed, 0.0, desired_curvature, lane_changing or lc.choice.active)
+  learn_meas = None if lc.last_meas is None else (lc.last_meas[0] - lc.learn_shift, lc.last_meas[1])  # to the unshifted target
+  lc.curve_learn.update(CS.vEgo, curvature, learn_meas, lat_active, CS.steeringPressed, CS.leftBlinker or CS.rightBlinker,
+                        lane_changing or lc.choice.active)
   if lat_active:
     corr += lc.choice.update(model_v2, CS.vEgo, desired_curvature, curvature, CS.steeringPressed,
                              CS.leftBlinker or CS.rightBlinker, lane_changing)

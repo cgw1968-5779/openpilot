@@ -51,7 +51,7 @@ class Controls:
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
-    self.lane_centering = LaneCentering(DT_CTRL)  # dragonpilot hook
+    self.lane_centering = LaneCentering(DT_CTRL, learn=True)  # dragonpilot hook
     self.lane_change_rate = LaneChangeRate(DT_CTRL)  # dragonpilot hook
 
     self.pose_calibrator = PoseCalibrator()
