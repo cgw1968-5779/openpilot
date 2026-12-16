@@ -29,7 +29,8 @@ Ported from sunnypilot tncr1 (selfdrive/car/cruise.py + sunnypilot cruise_ext.py
   openpilot once (route 19c 11:48: dash 110 -> 100, C3X 110 -> 105, then 5 off for the rest of the drive; routes
   193 / 194 the same, both directions, up to 15 km/h). Now every change of the PCM's dash number is copied (whatever
   the press length), short presses above 30 no longer step openpilot's own number, and openpilot only owns what the
-  PCM cannot do: the stop target 0 below its 30 minimum (short - with the PCM already at 30 -> 0; RES/+ from 0 -> the
+  PCM cannot do: the stop target 0 below its 30 minimum (until 2026-12-16 a short - with the PCM already at 30 -> 0,
+  now only the long - below; RES/+ from 0 -> the
   PCM number; - at 0 stays 0). A long - simply follows the PCM down to its 30 (the old "jump to 30 at 1 s" is gone:
   it set 30 while the dash still showed e.g. 60). Owner 2026-11-17: a long - (held 1 s) now goes straight to the
   stop target 0 at any speed (long_minus_to_zero); the dash keeps the PCM's own number as the RES ceiling.
@@ -59,7 +60,11 @@ V_CRUISE_MAX = 145
 V_CRUISE_UNSET = 255
 IMPERIAL_INCREMENT = round(CV.MPH_TO_KPH, 1)
 SHORT_PRESS_INCREMENT = 5
-ZERO_FROM_DIAL = 30.  # km/h on the dial: a short - press from here or below goes straight to 0 (owner 2026-11-07)
+# Owner 2026-12-16 (dppb): "tapping SET - several times in a row ends with the set speed at 0. I want only a LONG press
+# of SET - to go to 0; repeated short presses must not, they may only slow by 5 each." The short press that went from
+# the PCM's minimum (30 on the dash) to the stop target (owner 2026-11-07, ZERO_FROM_DIAL) is removed: short presses
+# follow the PCM's own -5 steps down to its 30 and stay there; the stop target 0 is reached only by holding - for 1 s
+# (long_minus_to_zero, at any speed). RES / + from 0 back to the dash's number is unchanged.
 
 # A physical short press is 450-520 ms on the bus; the PCM itself treats a longer hold as a long press and steps its
 # own set speed. Err on the long side: if the PCM sees a long press and we see a short one both step by 5, the other
@@ -130,7 +135,6 @@ class ToyotaSoftwareSetSpeed:
     self.engaged_prev = False
     self.engaged_by_set = True
     self.pcm_dial_prev: float | None = None  # the PCM's dash number last frame (km/h), to mirror its changes
-    self.pcm_dial_at_press = 0.0  # the PCM's dash number just before the last - press
 
   @staticmethod
   def initialized(h) -> bool:
@@ -176,9 +180,6 @@ class ToyotaSoftwareSetSpeed:
   def follow_pcm(self, h, CS, is_metric: bool) -> None:
     """dppb (owner 2026-11-08): copy every change of the PCM's dash number, so the C3X always shows the dash's number.
     Only the stop target 0 is kept when the PCM steps down (it is openpilot's own number below the PCM's 30)."""
-    for b in CS.buttonEvents:
-      if b.pressed and b.type == ButtonType.decelCruise:
-        self.pcm_dial_at_press = self.pcm_dial_prev if self.pcm_dial_prev is not None else 0.0
     if CS.cruiseState.speed <= 0 or self.pcm_dial_prev is None:
       return
     pcm_dial = CS.cruiseState.speedCluster * CV.MS_TO_KPH
@@ -239,27 +240,17 @@ class ToyotaSoftwareSetSpeed:
     return not self.engaged_by_set  # engagement transition frames: hold after RES, mirror after SET
 
   def short_presses(self, h, CS, is_metric: bool) -> None:
-    """dppb (owner 2026-11-08): from 30 up the PCM's own steps are mirrored (follow_pcm), so a release only handles the
-    stop target the PCM cannot reach: a short - released while the PCM was already at its minimum (dash <= 30) goes
-    to 0, and RES/+ from 0 (short or long, stopped or rolling) goes back to the PCM's number."""
+    """dppb (owner 2026-11-08): the PCM's own steps are mirrored (follow_pcm), so a release only handles the way back
+    from the stop target: RES/+ from 0 (short or long, stopped or rolling) goes back to the PCM's number. A short -
+    never goes to 0 (owner 2026-12-16; until then it did from the PCM's minimum, dash 30)."""
     for b in CS.buttonEvents:
       if b.type.raw not in h.button_timers or b.pressed:
         continue
       hold = h.button_timers[b.type.raw]
       if hold <= 0:
         continue  # spurious
-      st = h.button_change_states[b.type.raw]
       if b.type.raw == ButtonType.accelCruise and h.v_cruise_kph == 0:
         self.to_ceiling(h, CS, is_metric)
-        continue
-      if b.type.raw != ButtonType.decelCruise or hold > TOYOTA_VIRTUAL_CRUISE_LONG_PRESS or not st["enabled"]:
-        continue
-      if self.pcm_dial_at_press <= ZERO_FROM_DIAL + 0.05 and h.v_cruise_cluster_kph <= ZERO_FROM_DIAL + 0.05:
-        # if - is tapped while overriding, do not lower the target below the current speed
-        target = max(0., CS.vEgo * CV.MS_TO_KPH) if CS.gasPressed else 0.
-        if target < h.v_cruise_kph:
-          h.v_cruise_kph = round(target, 1)
-          h.v_cruise_cluster_kph = toyota_dial_from_canonical(h.v_cruise_kph)
 
   def long_minus_to_zero(self, h, CS) -> None:
     """dppb (owner 2026-11-17): holding - for TOYOTA_VIRTUAL_CRUISE_LONG_PRESS (1 s) at ANY speed sets the stop target 0

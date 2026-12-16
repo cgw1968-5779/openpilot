@@ -140,16 +140,22 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.step(events=[(ButtonType.decelCruise, False)])
     self.assertEqual(self.helper.v_cruise_cluster_kph, 55.)
 
-  def test_minus_from_30_goes_straight_to_0(self):
-    # owner 2026-11-07: from 30 on the dial one short - goes straight to 0 (0 = stop target); above 30 still -5
+  def test_short_minus_never_goes_to_0_only_a_long_press_does(self):
+    # owner 2026-12-16: repeated short - presses only step -5 (down to the PCM's 30) and never reach 0; a long - does
     self.engage_with_set()
     seen = []
     for _ in range(25):
       self.tap(ButtonType.decelCruise, hold_frames=3)
       seen.append(self.helper.v_cruise_cluster_kph)
+    self.assertEqual([x for x in seen if x < 41][:4], [40., 35., 30., 30.])
+    self.assertEqual(seen[-1], 30.)
+    self.assertGreater(self.helper.v_cruise_kph, 20.)
+    for hold in (20, 50, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS - 5):      # any press shorter than 1 s
+      self.tap(ButtonType.decelCruise, hold_frames=hold)
+      self.assertEqual(self.helper.v_cruise_cluster_kph, 30.)
+    self.long_press(ButtonType.decelCruise)
     self.assertEqual(self.helper.v_cruise_kph, 0.)
     self.assertEqual(self.helper.v_cruise_cluster_kph, 0.)
-    self.assertEqual([x for x in seen if x < 41][:4], [40., 35., 30., 0.])
     self.v_ego_kph = 10.  # rolling: RES/+ from 0 goes straight back to the ceiling
     self.tap(ButtonType.accelCruise)
     self.assertAlmostEqual(self.helper.v_cruise_kph, pcm_ceiling_base_kph(self.cs(), True), delta=0.15)
@@ -209,8 +215,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
   def test_res_from_zero_stopped_without_standstill_flag_returns_to_the_ceiling(self):
     # Altis route 190: the PCM never sets cruiseState.standstill while openpilot holds the car -> RES stepped 5, 10
     self.engage_with_set()
-    for _ in range(25):
-      self.tap(ButtonType.decelCruise, hold_frames=3)
+    self.long_press(ButtonType.decelCruise)   # to the stop target 0
     self.v_ego_kph, self.standstill = 0., False
     self.tap(ButtonType.accelCruise)
     self.assertAlmostEqual(self.helper.v_cruise_kph, pcm_ceiling_base_kph(self.cs(), True), delta=0.15)
@@ -219,8 +224,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     for v, standstill in ((0., False), (0., True), (14., False)):
       self.setUp()
       self.engage_with_set()
-      for _ in range(25):
-        self.tap(ButtonType.decelCruise, hold_frames=3)
+      self.long_press(ButtonType.decelCruise)   # to the stop target 0
       self.v_ego_kph, self.standstill = v, standstill
       self.pcm_kph, self.pcm_dial_kph = 26., 30.  # the Altis PCM is at its 30 minimum after going down
       self.step(events=[(ButtonType.accelCruise, True)])
@@ -232,8 +236,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
 
   def test_res_from_zero_at_standstill_returns_to_the_ceiling(self):
     self.engage_with_set()
-    for _ in range(25):
-      self.tap(ButtonType.decelCruise, hold_frames=3)
+    self.long_press(ButtonType.decelCruise)   # to the stop target 0
     self.assertEqual(self.helper.v_cruise_kph, 0.)
     self.v_ego_kph, self.standstill = 0., True
     self.tap(ButtonType.accelCruise)
@@ -242,8 +245,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
 
   def test_cancel_at_zero_then_res_returns_to_the_ceiling(self):
     self.engage_with_set()
-    for _ in range(25):
-      self.tap(ButtonType.decelCruise, hold_frames=3)
+    self.long_press(ButtonType.decelCruise)   # to the stop target 0
     self.engaged = False
     self.step(enabled=False, n=20)
     self.assertEqual(self.helper.v_cruise_kph, 0.)
