@@ -237,6 +237,8 @@ def _release_only_in_its_own_tests(request, monkeypatch):
   (a_ego defaults to -1.0, i.e. 'stops within 0.6 s' at 2 km/h): the release at the very end is tested below"""
   if not request.node.name.startswith(('test_release', 'test_no_release')):
     monkeypatch.setattr(_EFL, 'REL_ENABLED', False)
+  else:
+    monkeypatch.setattr(_EFL, 'REL_ENABLED', True)   # shipped OFF since the first road drive; the mechanism is still tested
 
 
 def _stop_run(decel=0.5, v0=6.0 / 3.6, lead_d=4.0, still_after=3.0, plan=None, stall_at=None):
@@ -301,3 +303,8 @@ def test_release_is_given_up_when_the_car_does_not_stop():
   t0 = rows[i0][0]
   late = [(a, o) for t, v, a, o, s in rows if t - t0 > _EFL.REL_MAX_T + 0.3]
   assert late and all(o <= a + 0.02 for a, o in late)                   # back on the request within REL_MAX_T + a moment
+
+
+def test_release_is_shipped_switched_off():
+  import importlib
+  assert importlib.reload(_EFL).REL_ENABLED is False

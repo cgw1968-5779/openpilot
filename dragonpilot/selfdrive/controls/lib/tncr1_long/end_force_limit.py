@@ -177,7 +177,17 @@ def downhill_extra(pitch: float | None, v_ego: float, accel: float) -> float:
 # settle and the hold, as before. Not when the dynamic end is holding firmer (the stop is short), not behind a lead
 # closer than REL_GAP_MIN, and given up after REL_MAX_T if the wheels still turn (a car that does not stop).
 # REL_LEAD_T is the number to tune on the road (and REL_A, the depth).
-REL_ENABLED = True
+# 2026-12-16 11:07-11:13, first road drive (route 00000204, c4fa3adc4), owner: "still no good, worse than before; it
+# seems it cannot work without the end being held flat". Two system stops, both of the rolling kind:
+#  - 11:11:19: the request fell from -0.68 sent at 2 km/h to -0.36 by 1.5 km/h, the car floated on at 1.0 -> 0.65 km/h
+#    for 1.2 s (decel 0.13, so "time to the stop" was never 0.7 s) and the release only came 0.1 s before the wheels
+#    stopped - not felt. Then -0.15 could not hold the hybrid's creep torque: 0.7 s after the stop the car rolled on
+#    (1.0 km/h, +1.3 m/s^2), the re-roll guard stepped to -0.6 and it stopped a second time at -0.9 - a second, hard stop.
+#  - 11:13:13: 3 s at 1.3-1.55 km/h on -0.28 (no decel), then -0.45; the release came 0.3 s before the wheel stop
+#    (again too late to be felt) and the stop itself was at -0.5..-0.6.
+# So: off. The timing from v / -a only holds when the decel is steady to the end (it is not while the end eases and
+# the car floats), and a released value below what holds the creep torque must not be kept after the wheels stand.
+REL_ENABLED = False
 REL_LEAD_T = 0.7            # s before the predicted wheel stop
 REL_A = -0.15               # m/s^2 the ceiling opens to
 REL_RATE = 2.0              # m/s^3
