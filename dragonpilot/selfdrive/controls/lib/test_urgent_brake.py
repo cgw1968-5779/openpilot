@@ -29,7 +29,7 @@ def test_f8_0039_switches_to_full_brake_at_once():
 
 def test_normal_following_and_a_firm_lead_brake_do_not_switch():
   ub = U.UrgentBrake(DT)
-  # 58 km/h, 2.5 s gap (40.3 m), lead braking -2.0 from the same speed: need ~1.3 (at 1.8 s this is the f8 regime)
+  # 58 km/h, 2.5 s gap (40.3 m), lead braking -2.0 from the same speed: need ~1.3 
   assert ub.update(58 * KPH, lead(40.3, 58, -2.0), -1.2, False) == -1.2
   # steady following / lead faster
   assert ub.update(58 * KPH, lead(29.5, 58, 0.0), 0.1, False) == 0.1
@@ -63,15 +63,12 @@ def test_off_and_smooth_handback():
   assert ub.update(57.6 * KPH, lead(27.4, 45.6, -2.54), 0.3, True) == 0.3   # disengaged: untouched
 
 
-def test_f8_regime_switches_earlier():
-  # f8 00:39:02.25: 58 km/h, 28.2 m (1.75 s), lead 51 km/h, aLeadK -1.75 -> on (need alone ~2.0 not yet)
-  ub = U.UrgentBrake(DT)
-  ub.update(58.4 * KPH, lead(28.2, 51, -1.75), -0.5, False)
-  assert ub.active
-  # same lead decel with a 2.5 s gap, or at 45 km/h: not the regime
-  for v, d in ((58.4, 40.6), (45.0, 20.0)):
+def test_a_lead_that_only_slows_leaves_the_plan_alone():
+  # dppb 12-16 15:33 (the old f8 "regime" rule switched on here at need 1.9-2.2 and sent -2.7): the plan stays the MPC's
+  for v, d, vl, al in ((64.1, 28.8, 55.7, -1.78), (63.9, 28.1, 53.8, -2.07), (58.4, 28.2, 51.0, -1.75)):
     ub = U.UrgentBrake(DT)
-    assert ub.update(v * KPH, lead(d, v - 7, -1.75), -0.5, False) == -0.5
+    ub.switch.prev_d = d + 0.2
+    assert ub.update(v * KPH, lead(d, vl, al), -0.5, False) == -0.5 and not ub.active
 
 
 def test_cut_in_skips_the_soft_start():
@@ -92,15 +89,16 @@ def test_cut_in_skips_the_soft_start():
 
 
 def test_fe_1417_cut_in_lead_slowing_brakes_in_proportion():
-  # route fe 14:17:20.5: 101 km/h, 43.8 m (1.56 s), lead 94 km/h, aLeadK -1.93 -> regime on, need ~1.9:
-  # soft start, then K_NEED x need, not the full -3.5
+  # once on (here need ~2.7; route fe 14:17 came on by the old regime rule at need 1.9): soft start, then
+  # K_NEED x need, not the full -3.5
   ub = U.UrgentBrake(DT)
-  ld = lead(43.8, 94.1, -1.93)
-  outs = [ub.update(100.8 * KPH, ld, -0.21, False) for _ in range(20)]
+  ub.switch.prev_d = 27.5
+  ld = lead(27.4, 45.6, -2.54)
+  outs = [ub.update(57.6 * KPH, ld, -0.21, False) for _ in range(20)]
   assert ub.active
   assert outs[1] >= -0.21 - 2 * U.SOFT_J * DT - 1e-9                # first 0.1 s soft
   need = ub.switch.need
-  assert 1.7 < need < 2.2
+  assert 2.5 < need < 2.9
   assert abs(outs[-1] + U.K_NEED * need) < 0.05                    # settles at K_NEED x need
   assert min(outs) > U.ACCEL_MIN + 0.5
   steps = [outs[i] - outs[i + 1] for i in range(len(outs) - 1)]
@@ -109,8 +107,9 @@ def test_fe_1417_cut_in_lead_slowing_brakes_in_proportion():
 
 def test_need_falling_eases_off():
   ub = U.UrgentBrake(DT)
+  ub.switch.prev_d = 27.5
   for _ in range(20):
-    ub.update(100.8 * KPH, lead(43.8, 94.1, -1.93), -0.21, False)
+    ub.update(57.6 * KPH, lead(27.4, 45.6, -2.54), -0.21, False)   # need ~2.7: on
   a0 = ub.a
-  out = ub.update(100.8 * KPH, lead(43.8, 94.1, -1.6), -0.21, False)  # need ~1.6: still on, lighter target
+  out = ub.update(57.6 * KPH, lead(27.4, 45.6, -1.8), -0.21, False)  # need ~2.1: still on, lighter target
   assert ub.active and a0 < out <= a0 + U.J_EASE * DT + 1e-9

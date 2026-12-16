@@ -165,7 +165,7 @@ def test_on_a_straight_below_50_kph_and_without_lines_nothing_is_shifted_and_it_
   assert _settled(lc_with(), _lines(0.004), 44.0 / 3.6).learn_shift == 0.0     # below the learner's speeds
   lc = _settled(lc_with(), _lines(0.002), 80.0 / 3.6)
   assert lc.learn_shift == pytest.approx(-0.2, abs=2e-3)
-  md = _lines(0.002); md.laneLineProbs = [0.0, 0.1, 0.1, 0.0]                  # the lines go
+  md = _lines(0.002); md.laneLineProbs = [0.0, 0.1, 0.1, 0.0]; md.frameId = 2  # the lines go (a new model frame)
   prev = lc.learn_shift; steps = []
   for _ in range(400):
     lc.update(md, 80.0 / 3.6, True, False, 0.0, 0.002, False)

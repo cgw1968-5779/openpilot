@@ -6,10 +6,31 @@ PID back-off), so both decide from the same radar lead with the same rules.
 The switch is the decel needed to stop GAP behind where the lead will stop, from the present speed and distance:
   need = v^2 / (2 (dRel + lead's stopping distance - GAP - v T_REACT)),  lead's stopping distance = vLead^2 / (2 |aLead|)
   (a lead that is not braking: the closing speed against the gap)
-ON at v >= V_ON when need >= NEED_ON (a moving lead) or NEED_ON_STOPPED (a stopped lead); in the f8 00:39 speed + gap
-regime (>= REGIME_V, time gap <= REGIME_HW, lead aLeadK <= REGIME_A) at once; within CUTIN_T of a cut-in (a lead
-appearing / jumping CUTIN_JUMP closer within CUTIN_HW x v at >= CUTIN_V) when need >= CUTIN_NEED (then without the
-soft start). OFF when need < NEED_OFF or v < V_OFF. History and numbers: see urgent_brake.py.
+ON at v >= V_ON when need >= NEED_ON (a moving lead) or NEED_ON_STOPPED (a stopped lead); within CUTIN_T of a cut-in
+(a lead appearing / jumping CUTIN_JUMP closer within CUTIN_HW x v at >= CUTIN_V) when need >= CUTIN_NEED (then without
+the soft start). OFF when need < NEED_OFF or v < V_OFF. History and numbers: see urgent_brake.py.
+
+dppb (Corolla Altis), owner 2026-12-16 (route 0000020a 15:33:18, bookmark 15:33:30, 1ebed3728: "again a rather heavy
+brake ... do not give this much force"): the "regime" rule is gone - until now the switch also came on AT ONCE, whatever
+the need, at >= 50 km/h with a time gap <= 2.0 s when the lead's aLeadK reached -1.75 (from the Cross's f8 00:39). At
+15:33 the car followed 30 m (1.65 s) behind a lead at 64 km/h that slowed to 48 km/h in 2 s and then held its speed;
+the regime switched on at need 1.9, the request went -0.2 -> -2.7 in 0.8 s (K x need 2.2-2.5, sent as is), the car
+gave -3.4 and slowed to 43 km/h, 5 km/h below the lead, with the gap never under 24.3 m (1.6 s). Keeping the same time
+gap needed about -1.3. The same rule made 12-01 20:41 (lead 57 -> 35 km/h, car -4.45), 12-16 14:44:14 / 14:44:41 and
+the Cross's fe 14:17 (lead 103 -> 86 km/h): each time a lead that slowed, not one that stopped.
+Full-chain closed loop (claude_work/dppb_1216/hb/hb.py: x86 MPC + planner + long layers + the real send side + the
+Altis plant; the recorded 15:33 is reproduced: sent -2.64 / car -3.35 vs -2.75 / -3.42 on the road), rule on -> off:
+  15:33               sent -2.64 -> -2.12, car -3.35 -> -2.71, build -6.5 -> -2.2 m/s^3, min gap 25.7 -> 23.9 m (1.59 s)
+  90 km/h 40 m, lead -2.0 for 2 s    sent -1.97 -> -1.53, car -2.56 -> -2.00, build -5.2 -> -1.2
+  65 km/h 30 m, lead -2.2 for 2 s    sent -2.53 -> -2.14, car -3.25 -> -2.64
+  65 km/h 30 m, lead -2.2 / -3.5 / -5.0 to a stop    stops at 3.67 / 3.64 / 3.78 -> 3.39 / 3.52 / 3.71 m
+  90 km/h 40 m, lead -3.0 to a stop  3.98 -> 3.79 m;   50 km/h 20 m, lead -3.5 to a stop  3.82 -> 3.82 m
+  14:44:41 (the lead braked to 5 km/h)  sent -2.67 -> -2.93 (0.3 s later, a little firmer), min gap 6.2 -> 5.6 m
+The need rule (>= NEED_ON) and the cut-in rule stay: a lead that really stops is still caught by them, as above.
+Tried there and not taken: no urgent brake at all (65 km/h, lead -5.0: stops at 2.6 m; with a car that gives only what
+is asked: hits it); a floor on the MPC's lead-decel time constant, so the lead is not assumed to brake to a standstill
+(15:33 only -2.12 -> -1.93 sent, but an ordinary slowing lead, 14:44:14, is braked for later and firmer: min gap
+14.8 -> 11.9 m, and real stops end 0.2-0.5 m closer); the dynamic follow gap off (no difference).
 """
 GAP = 3.2               # m
 T_REACT = 0.5           # s
@@ -19,9 +40,6 @@ NEED_ON = 2.5           # m/s^2, a moving lead
 NEED_ON_STOPPED = 3.0   # m/s^2, a stopped lead
 NEED_OFF = 1.5          # m/s^2
 LEAD_MOVING_V = 3.0     # m/s
-REGIME_V = 50.0 / 3.6   # m/s
-REGIME_HW = 2.0         # s
-REGIME_A = -1.75        # m/s^2
 CUTIN_V = 20.0 / 3.6    # m/s
 CUTIN_HW = 1.0          # s
 CUTIN_JUMP = 5.0        # m
@@ -65,8 +83,7 @@ class UrgentSwitch:
       return False
     if not self.active:
       cutin = self.cutin_t > 0.0 and self.need >= CUTIN_NEED
-      regime = moving and v_ego >= REGIME_V and lead.dRel <= REGIME_HW * v_ego and lead.aLeadK <= REGIME_A
-      if cutin or regime or (v_ego >= V_ON and self.need >= (NEED_ON if moving else NEED_ON_STOPPED)):
+      if cutin or (v_ego >= V_ON and self.need >= (NEED_ON if moving else NEED_ON_STOPPED)):
         self.active, self.cutin = True, cutin
         return True
     elif self.need < NEED_OFF or v_ego < V_OFF:
