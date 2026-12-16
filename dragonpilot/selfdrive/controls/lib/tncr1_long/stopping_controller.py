@@ -168,6 +168,19 @@ class StoppingController:
   END_FAR_B = 0.3         # m/s^2: the lightest decel assumed for the car's own stopping distance
   END_FAR_LEAD_B = 1.0    # m/s^2: the lead's assumed decel for its run-out
   END_RATE = 2.0  # m/s^3: how fast the request may move toward the line
+  # dppb, 2026-12-16 (routes 00000204 / 206; owner: "most stops are smooth, a few still jolt - not stable every time",
+  # "no jolt at the final stop is the highest principle"). The jolt, 11:13:13 (single bookmark): the plan had eased to
+  # -0.28 with the lead 4.6 m ahead, which only balances the hybrid's creep torque - the car floated at 1.3-1.5 km/h
+  # for 3 s with no decel at all; the line armed when the gap was down to 3.7 m and pulled the request -0.28 -> -0.45
+  # at END_RATE, i.e. within 0.1 s: felt decel (accelerometer) 0.0 -> -0.53 inside the last half second. The stop he
+  # marked perfect on the same code (11:36:25, triple bookmark) came down ON the line: felt -0.66 -> -0.57 -> -0.42,
+  # so the level is fine - the step is the jolt.
+  # A LATE CATCH - below END_LATE_V the LINE (not the plan) asks for more than is being sent - therefore builds at
+  # END_LATE_RATE: the same -0.28 -> -0.45 now takes 0.55 s (his own brake onsets are 0.8-1.5 m/s^3 at speed; this is
+  # the last metre). Costs ~0.1 m of gap in that case. A plan that is itself firmer than the line (the lead is close)
+  # is followed at END_RATE as before, and a stop that is already on the line never firms here at all.
+  END_LATE_V = 4.0 / 3.6   # m/s (owner rule: below 4 km/h no force is added for distance - if it must be, gently)
+  END_LATE_RATE = 0.3      # m/s^3
   # Without a lead (experimental mode stopping for a light / sign) the line is also a CEILING below END_V_HI. Owner
   # 2026-10-12 (route 0000013a 00:07:34, experimental, red light, "not smooth enough"): the e2e plan held -1.05 down to
   # 4 km/h and let go to -0.35 within ~1 s; the car over-delivered at 4-1 km/h (-1.19 / -0.92 for -1.10 / -0.59 sent)
@@ -293,7 +306,8 @@ class StoppingController:
       # no lead: the line is also the ceiling here, reached gently
       return float(min(line, prev_accel + self.END_CAP_RATE * DT_CTRL))
     step = self.END_RATE * DT_CTRL
-    return float(np.clip(target, prev_accel - step, prev_accel + step))
+    firm = self.END_LATE_RATE * DT_CTRL if (v_ego < self.END_LATE_V and a_target >= line) else step  # late catch: gently
+    return float(np.clip(target, prev_accel - firm, prev_accel + step))
 
   def _hold_floor(self, pitch, creeping):
     if creeping or pitch is None or not math.isfinite(pitch):
