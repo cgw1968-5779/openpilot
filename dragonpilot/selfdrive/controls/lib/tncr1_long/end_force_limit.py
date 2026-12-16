@@ -185,7 +185,9 @@ REL_V_MAX = 2.5 / 3.6       # m/s: only at the very end
 REL_DECEL_MIN = 0.15        # m/s^2: the car must really be stopping
 REL_AFTER_T = 0.4           # s after the wheels read 0
 REL_MAX_T = 1.0             # s from the release: wheels still turning -> back to the end value
-REL_GAP_MIN = 3.0           # m: a stop that is already ending close gets no release (it would roll ~0.15 m further)
+# owner 2026-12-16: "no release closer than 2.5 m; I accept a smooth stop ending a little closer - do not fix it at
+# 3 m" (3.0 in the first cut)
+REL_GAP_MIN = 2.5           # m
 
 
 class EndForceLimit:

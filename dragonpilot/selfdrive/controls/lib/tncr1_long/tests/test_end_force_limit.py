@@ -288,7 +288,7 @@ def test_release_only_eases_then_the_end_value_returns_after_the_wheels_stand():
 
 
 def test_no_release_when_short_behind_the_lead_or_switched_off(monkeypatch):
-  rows, _ = _stop_run(decel=0.5, lead_d=2.9)
+  rows, _ = _stop_run(decel=0.5, lead_d=2.4)
   assert all(o <= a + 0.02 for t, v, a, o, s in rows if not s)
   monkeypatch.setattr(_EFL, 'REL_ENABLED', False)
   rows, _ = _stop_run(decel=0.5)
