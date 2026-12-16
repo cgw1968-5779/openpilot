@@ -67,6 +67,22 @@ ZERO_FROM_DIAL = 30.  # km/h on the dial: a short - press from here or below goe
 # taps: it counts only when the previous - press was released at least ZERO_TAP_GAP before this one was pressed. A run
 # 45 -> 40 -> 35 -> 30 -> tap -> tap ends at 30; pause, then one more tap: 0. A long - (1 s) goes to 0 at any speed.
 ZERO_TAP_GAP = 150    # frames at 100 Hz (1.5 s; taps in a run are 0.2-0.6 s apart)
+# What a LONG press of - is (owner 2026-12-16, on 16f3e19d8, route 0000020f 17:16:21 / 17:16:35: "wrong - three quick
+# presses and it jumps to 0 again"; 55 -> 50 -> 45 -> 40 -> 35 -> 0 and 70 -> 65 -> 60 -> 55 -> 50 -> 0, each within 1 s).
+# The stalk bit in CLUTCH 0x361 is stretched by the car to 0.45-0.52 s per press, so quick taps run together into one
+# continuous "pressed": 43 presses in 192 rlog segments (12-06 / 12-16) - a 2.0 s "press" with the dash stepping every
+# 0.20-0.29 s is seven taps. "Held for 1 s" (long_minus_to_zero until now) therefore fired on three quick taps, at any
+# speed. A real hold has its own signature on the PCM's dash number - its auto-repeat:
+#   - one step at the press (0.07-0.12 s), nothing for 0.76-0.85 s, then a step every 0.29-0.30 s; or
+#   - no step at the press at all, the first one 0.56-0.61 s after it, then every 0.29-0.30 s.
+# Taps step the dash within 0.05-0.25 s of the press and then 0.17-0.56 s apart. So a long - is now: while - is still
+# pressed, the FIRST step of the dash number coming LONG_FIRST_STEP or more after the press, or a later step coming
+# LONG_STEP_GAP or more after the one before; and, where the PCM cannot step any more (at its 30), LONG_QUIET of
+# pressed with no step at all. Of the 43 recorded presses the old 1 s rule called 7 long (2 of them runs of taps /
+# taps before a hold at the wrong moment); this one calls the 6 real holds long and the 7-tap run short.
+LONG_FIRST_STEP = 45  # frames (0.45 s)
+LONG_STEP_GAP = 68    # frames (0.68 s)
+LONG_QUIET = 150      # frames (1.5 s) pressed without any step of the dash number
 
 # A physical short press is 450-520 ms on the bus; the PCM itself treats a longer hold as a long press and steps its
 # own set speed. Err on the long side: if the PCM sees a long press and we see a short one both step by 5, the other
@@ -140,6 +156,10 @@ class ToyotaSoftwareSetSpeed:
     self.pcm_dial_at_press = 0.0  # the PCM's dash number just before the last - press
     self.minus_released = -10**9  # frame of the last - release
     self.minus_gap = 10**9        # frames between the - release before and the last - press
+    self.minus_down = False       # - is pressed (the car's stretched stalk bit)
+    self.minus_quiet_from = 0     # frame of the press or of the PCM's last step down while pressed
+    self.minus_long = False       # this frame the press was recognised as a long one
+    self.minus_steps = 0          # the PCM's steps down since the press
 
   @staticmethod
   def initialized(h) -> bool:
@@ -190,11 +210,20 @@ class ToyotaSoftwareSetSpeed:
         if b.pressed:
           self.pcm_dial_at_press = self.pcm_dial_prev if self.pcm_dial_prev is not None else 0.0
           self.minus_gap = self.frame - self.minus_released
+          self.minus_quiet_from = self.frame
+          self.minus_steps = 0
         else:
           self.minus_released = self.frame
+        self.minus_down = b.pressed
+    self.minus_long = self.minus_down and self.frame - self.minus_quiet_from == LONG_QUIET
     if CS.cruiseState.speed <= 0 or self.pcm_dial_prev is None:
       return
     pcm_dial = CS.cruiseState.speedCluster * CV.MS_TO_KPH
+    if self.minus_down and pcm_dial < self.pcm_dial_prev - 0.5:
+      gap = self.frame - self.minus_quiet_from
+      self.minus_long = self.minus_long or gap >= (LONG_STEP_GAP if self.minus_steps else LONG_FIRST_STEP)
+      self.minus_quiet_from = self.frame
+      self.minus_steps += 1
     if abs(pcm_dial - self.pcm_dial_prev) < 0.5:
       return
     if h.v_cruise_kph == 0 and pcm_dial < self.pcm_dial_prev:
@@ -276,12 +305,12 @@ class ToyotaSoftwareSetSpeed:
           h.v_cruise_cluster_kph = toyota_dial_from_canonical(h.v_cruise_kph)
 
   def long_minus_to_zero(self, h, CS) -> None:
-    """dppb (owner 2026-11-17): holding - for TOYOTA_VIRTUAL_CRUISE_LONG_PRESS (1 s) at ANY speed sets the stop target 0
-    at once (was: a long - only rode the PCM down to its 30 and a further short - went to 0). The PCM keeps stepping
+    """dppb (owner 2026-11-17): a long press of - at ANY speed sets the stop target 0 at once. The PCM keeps stepping
     its own dash number down while - is held; follow_pcm keeps the 0 through those steps, and that dash number stays
-    the RES / + ceiling. While overriding with the gas the target is never put below the current speed."""
-    t = h.button_timers.get(ButtonType.decelCruise, 0)
-    if t != TOYOTA_VIRTUAL_CRUISE_LONG_PRESS or not h.button_change_states[ButtonType.decelCruise]["enabled"]:
+    the RES / + ceiling. While overriding with the gas the target is never put below the current speed.
+    Owner 2026-12-16: "long" is the PCM's auto-repeat (or LONG_QUIET at its minimum), not 1 s of the stretched stalk
+    bit - quick taps run together in that bit (see LONG_STEP_GAP); follow_pcm works it out."""
+    if not self.minus_long or not h.button_change_states[ButtonType.decelCruise]["enabled"]:
       return
     target = max(0., CS.vEgo * CV.MS_TO_KPH) if CS.gasPressed else 0.
     if target < h.v_cruise_kph:

@@ -16,8 +16,10 @@ ButtonType = car.CarState.ButtonEvent.Type
 
 PCM_KPH = 60.      # the Altis PCM's own set speed after a SET (11-05 route: 60 -> 65 on the dash)
 PCM_DIAL_KPH = 65. # what the cluster shows for it (UI_SET_SPEED)
-PCM_REPEAT_FIRST = 45  # frames: the Altis PCM's second step while a button is held (route 19c: 2 steps in a 0.5 s press)
-PCM_REPEAT = 35        # frames between its further steps (route 190: 65 -> 30 in 1.3 s)
+# the Altis PCM while a button is HELD (192 rlog segments 12-06 / 12-16): one step at the press, the next 0.76-0.85 s
+# later, then every 0.29-0.30 s. (Until 2026-12-16 this said 45 / 35 frames: those were quick taps run together.)
+PCM_REPEAT_FIRST = 80
+PCM_REPEAT = 30
 
 
 def cross_cp(**kw):
@@ -92,6 +94,18 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.step(enabled=False, events=[(ButtonType.decelCruise, True)])
     self.step(enabled=False, events=[(ButtonType.decelCruise, False)])
     self.step(enabled=True, n=3)
+
+  def quick_taps(self, button, n, every=25, tail=50):
+    # n quick taps as the car reports them: its stalk bit is stretched to ~0.5 s per press, so taps closer than that
+    # run together into ONE continuous press; the PCM steps once per tap and does not auto-repeat
+    self.step(events=[(button, True)])
+    for _ in range(n - 1):
+      self.step(n=every - 1)
+      self.held_frames = 0
+      self.pcm_step(button)
+      self.step()
+    self.step(n=tail - 1)
+    self.step(events=[(button, False)])
 
   def tap(self, button, hold_frames=5):
     self.step(events=[(button, True)])
@@ -183,7 +197,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.assertEqual(self.helper.v_cruise_cluster_kph, 30.)
     self.assertAlmostEqual(self.helper.v_cruise_kph, toyota_canonical_from_dial(30.), delta=0.1)
 
-  def long_press(self, button, frames=TOYOTA_VIRTUAL_CRUISE_LONG_PRESS + 20):
+  def long_press(self, button, frames=180):
     self.step(events=[(button, True)])
     self.step(n=frames)
     self.step(events=[(button, False)])
@@ -203,7 +217,7 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
   def test_minus_held_under_one_second_still_mirrors_the_pcm(self):
     self.pcm_kph, self.pcm_dial_kph = 103., 110.
     self.engage_with_set()
-    self.tap(ButtonType.decelCruise, hold_frames=TOYOTA_VIRTUAL_CRUISE_LONG_PRESS - 5)
+    self.tap(ButtonType.decelCruise, hold_frames=PCM_REPEAT_FIRST - 10)   # released before the PCM's auto-repeat
     self.assertGreater(self.helper.v_cruise_kph, 0.)
     self.assertEqual(self.helper.v_cruise_cluster_kph, self.pcm_dial_kph)
 
@@ -211,11 +225,61 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     # route 19c (dppb fc084b1f) 11:48: a ~0.5 s - press moved the dash 110 -> 100 but the C3X only 110 -> 105
     self.pcm_kph, self.pcm_dial_kph = 103., 110.
     self.engage_with_set()
-    self.tap(ButtonType.decelCruise, hold_frames=50)
+    self.quick_taps(ButtonType.decelCruise, 2, every=40, tail=10)
     self.assertEqual(self.pcm_dial_kph, 100.)
     self.assertEqual(self.helper.v_cruise_cluster_kph, 100.)
-    self.tap(ButtonType.accelCruise, hold_frames=50)
+    self.quick_taps(ButtonType.accelCruise, 2, every=40, tail=10)
     self.assertEqual(self.helper.v_cruise_cluster_kph, 110.)
+
+  def test_quick_taps_that_run_together_are_not_a_long_press(self):
+    # owner 2026-12-16, route 0000020f 17:16:21 / 17:16:35 on 16f3e19d8: "three quick presses and it jumps to 0 again"
+    # (55 -> 35 -> 0 and 70 -> 50 -> 0 within 1 s). The stalk bit stays "pressed" through quick taps.
+    for n, every in ((3, 25), (4, 30), (5, 25), (7, 22), (6, 43), (4, 56)):
+      self.setUp()
+      self.pcm_kph, self.pcm_dial_kph = 103., 110.
+      self.engage_with_set()
+      self.quick_taps(ButtonType.decelCruise, n, every=every)
+      self.assertEqual(self.helper.v_cruise_cluster_kph, 110. - 5 * n, msg=(n, every))
+      self.assertGreater(self.helper.v_cruise_kph, 0., msg=(n, every))
+
+  def test_taps_then_a_hold_is_a_long_press_at_the_pcm_auto_repeat(self):
+    # route 1f6 (12-16): three quick taps, then the last one kept down - the PCM's first auto-repeat 0.82 s later
+    self.pcm_kph, self.pcm_dial_kph = 103., 110.
+    self.engage_with_set()
+    self.step(events=[(ButtonType.decelCruise, True)])
+    for _ in range(2):
+      self.step(n=18)
+      self.held_frames = 0
+      self.pcm_step(ButtonType.decelCruise)
+      self.step()
+    self.step(n=PCM_REPEAT_FIRST - 5)
+    self.assertGreater(self.helper.v_cruise_kph, 0.)                  # still only taps
+    self.step(n=10)                                                    # the auto-repeat step
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+    self.step(events=[(ButtonType.decelCruise, False)])
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+
+  def test_a_hold_whose_first_pcm_step_comes_late_is_a_long_press(self):
+    # routes 204 / 1fa (12-16): no step at the press, the first 0.56-0.61 s after it, then every 0.3 s
+    self.pcm_kph, self.pcm_dial_kph = 45., 50.
+    self.engage_with_set()
+    self.step(n=200)
+    self.held = None
+    self.helper.update_v_cruise(self.cs([(ButtonType.decelCruise, True)]), True, is_metric=True)   # the PCM does not step
+    for _ in range(55):
+      self.helper.update_v_cruise(self.cs(), True, is_metric=True)
+    self.assertGreater(self.helper.v_cruise_kph, 0.)
+    self.pcm_step(ButtonType.decelCruise)
+    self.helper.update_v_cruise(self.cs(), True, is_metric=True)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+
+  def test_a_run_of_quick_taps_onto_30_stays_at_30(self):
+    self.pcm_kph, self.pcm_dial_kph = 41., 45.
+    self.engage_with_set()
+    self.step(n=200)
+    self.quick_taps(ButtonType.decelCruise, 6, every=25)             # 45 -> 30 and three taps more, one 1.75 s "press"
+    self.assertEqual(self.helper.v_cruise_cluster_kph, 30.)
+    self.assertGreater(self.helper.v_cruise_kph, 20.)
 
   def test_long_press_minus_at_30_or_35(self):
     # 35 or 30: a long - goes to 0 as well; at 0 it stays 0
