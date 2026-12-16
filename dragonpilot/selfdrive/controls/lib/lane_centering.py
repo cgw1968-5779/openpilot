@@ -214,7 +214,13 @@ LINE_PRED_T = 0.60          # s: dppb Altis, measured command -> actual yaw dela
 # Tried in the same sim and NOT taken: longer look-ahead 2.0 / 2.25 s (7.6 / 7.7 cm - worse, as on 11-11), line weight
 # 1.0 (7.9), no integrals (7.3), look-ahead 1.5 (7.0), KD 1.5 (7.1), line filter 0.1 s (6.8, jerk +15 %).
 # First step 1.0 (the lower end of the measured delay); the slow drift below 0.1 Hz (half of the total) is not touched.
-LINE_PRED_T_HIGH = 1.00     # s (0.80 until 2026-12-16)
+# Second step the same evening (owner: "can the highway sway still be improved?" -> "do it"): 1.0 -> 1.2. On the road
+# the first step gave, >= 95 km/h, 0.1-0.6 Hz std / 95 % swing: route 209 (0.80, 360 s) 7.2 / 27.4 cm, route 20d (1.0,
+# 195 s, other stretches) 7.3 / 24.7; the sim on 20d puts 0.80 at 8.0 / 26.5 there, so about -8 %, half of what the sim
+# had promised. Same sim on 20d (claude_work/dppb_1216/hs2): 1.2 -> 6.7 / 23.0 (with 0.45 / 0.85 s dead time 6.8 /
+# 6.4, command std unchanged 0.058), 80-95 km/h 7.9 -> 7.5, curves >= 80 km/h 1.0 cm more to the inside (+6.4 -> +7.4).
+# 1.3 gives 6.4 with a busier command; 1.4 is not safe (command std x 2.5 if the real dead time is 0.45 s).
+LINE_PRED_T_HIGH = 1.20     # s (0.80 until 2026-12-16, 1.00 for one drive)
 LINE_PRED_V_BP = [85.0 / 3.6, 100.0 / 3.6]  # m/s: LINE_PRED_T -> LINE_PRED_T_HIGH
 
 

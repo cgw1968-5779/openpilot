@@ -18,7 +18,7 @@ from dragonpilot.selfdrive.controls.lib import lane_centering
 from dragonpilot.selfdrive.controls.lib.lane_centering import LaneCentering, LINE_T_LOOK, LINE_W_MAX, LINE_PRED_T
 
 DT = 0.01
-X = [0., 2., 4., 6., 8., 10., 12., 15., 18., 21., 25., 30., 35., 40., 45., 50., 55., 60., 70., 80., 90., 100.]  # the model draws to 192 m; 100 km/h now needs 85 m (LINE_PRED_T_HIGH 1.0)
+X = [0., 2., 4., 6., 8., 10., 12., 15., 18., 21., 25., 30., 35., 40., 45., 50., 55., 60., 70., 80., 90., 100.]  # the model draws to 192 m; 100 km/h now needs 91 m (LINE_PRED_T_HIGH 1.2)
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +47,8 @@ def _run(lc, md, v, k_model, seconds, lane_changing=False):
 def test_takes_over_with_confident_lines_and_pursues_the_centre():
   lc = LaneCentering(DT)
   v = 100 / 3.6
-  out = _run(lc, _model(offset=0.2), v, 0.0, 3.0)  # car 0.2 m LEFT of centre, model goes straight
+  out = _run(lc, _model(offset=0.2), v, 0.0, 8.0)  # car 0.2 m LEFT of centre, model goes straight (8 s: with the offset
+  # frozen and LINE_PRED_T_HIGH 1.2 the command takes longer to settle on its own prediction than with 1.0 - 3 s then)
   assert lc.line_w == LINE_W_MAX
   look = v * LINE_T_LOOK
   # dpcr: pursuit from the pose LINE_PRED_T ahead on the arc of the last command (the car already turning right)
