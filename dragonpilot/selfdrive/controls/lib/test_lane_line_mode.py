@@ -50,7 +50,7 @@ def test_takes_over_with_confident_lines_and_pursues_the_centre():
   out = _run(lc, _model(offset=0.2), v, 0.0, 8.0)  # car 0.2 m LEFT of centre, model goes straight (8 s: with the offset
   # frozen and LINE_PRED_T_HIGH 1.2 the command takes longer to settle on its own prediction than with 1.0 - 3 s then)
   assert lc.line_w == LINE_W_MAX
-  look = v * LINE_T_LOOK
+  look = v * lane_centering.line_t_look(v)   # 100 km/h: LINE_T_LOOK_HIGH (dppb 12-16)
   # dpcr: pursuit from the pose LINE_PRED_T ahead on the arc of the last command (the car already turning right)
   xd, k = v * lane_centering.line_pred_t(v), lc.k_prev   # 100 km/h: LINE_PRED_T_HIGH (dppb 11-15)
   dy = 0.2 - k * xd ** 2 / 2 - k * xd * look
@@ -249,3 +249,18 @@ def test_curve_trim_takes_off_what_the_near_lines_say_is_left_over():
   slow = LaneCentering(DT)
   _run(slow, _model(offset=0.3, curv=1 / 250), 25 / 3.6, 1 / 250, 5.0)
   assert slow.line_i == 0.0                                              # not below 30 km/h
+
+
+def test_the_closer_pursued_point_is_for_the_highway_only(monkeypatch):
+  # dppb 2026-12-16: LINE_T_LOOK_HIGH from 100 km/h, handed over across 85-100; at and below 85 km/h nothing changes
+  assert lane_centering.line_t_look(100 / 3.6) == lane_centering.LINE_T_LOOK_HIGH < LINE_T_LOOK
+  assert lane_centering.line_t_look(120 / 3.6) == lane_centering.LINE_T_LOOK_HIGH
+  assert LINE_T_LOOK > lane_centering.line_t_look(92 / 3.6) > lane_centering.LINE_T_LOOK_HIGH
+  for kph in (30, 50, 70, 85):
+    assert lane_centering.line_t_look(kph / 3.6) == LINE_T_LOOK
+    outs = []
+    for high in (lane_centering.LINE_T_LOOK_HIGH, LINE_T_LOOK):
+      monkeypatch.setattr(lane_centering, 'LINE_T_LOOK_HIGH', high)
+      lc = LaneCentering(DT)
+      outs.append([lc.update(_model(offset=0.2, curv=1 / 1500), kph / 3.6, True, False, 0.0, 1 / 1200, False) for _ in range(400)])
+    assert outs[0] == outs[1], kph

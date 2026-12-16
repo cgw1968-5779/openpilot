@@ -226,6 +226,25 @@ LINE_PRED_V_BP = [85.0 / 3.6, 100.0 / 3.6]  # m/s: LINE_PRED_T -> LINE_PRED_T_HI
 
 def line_pred_t(v_ego: float) -> float:
   return float(np.interp(v_ego, LINE_PRED_V_BP, [LINE_PRED_T, LINE_PRED_T_HIGH]))
+
+
+# dppb (owner 2026-12-16 night, "also bring the pursued point closer, for the highway only"): from 100 km/h the point
+# on the line centre is LINE_T_LOOK_HIGH of travel ahead (85-100 km/h interpolated, the same hand-over as the
+# prediction); at and below 85 km/h LINE_T_LOOK exactly as before. With the pose predicted 1.0-1.2 s ahead the pursuit
+# has its damping from the prediction, and a closer point (2 / T^2: 0.69 -> 0.89 m/s^2 per metre) holds the centre
+# tighter - the 10-25 finding (1.5 swayed, 2.0 chosen, then 1.7 on 11-05) was with a prediction of 0.5-0.6 s.
+# Closed-loop perturbation sim on route 0000020d segs 17-34 (claude_work/dppb_1216/hs2), >= 95 km/h, 195 s,
+# 0.1-0.6 Hz sway std / 95 % swing | all-frequency std | command lateral accel std:
+#   1.7  7.3 / 24.7 cm | 10.9 cm | 0.060     1.6  7.1 / 24.0 | 10.5 | 0.061     1.5  6.9 / 23.2 | 10.1 | 0.063
+#   1.4  6.7 / 22.6 | 9.8 | 0.065            1.3  6.5 / 21.9 | 9.3 | 0.070
+# with a dead time of 0.45 s instead of 0.65: 1.5 -> command std 0.064 (fine), 1.4 -> 0.110, 1.3 -> 0.173 (the loop
+# starts to ring) - so 1.5. 80-95 km/h 7.9 -> 7.6 cm; curves >= 80 km/h sway 9.7 -> 9.3 cm, position +6.4 -> +6.1 cm
+# inside. It is the first change that also lowers the slow drift below 0.1 Hz.
+LINE_T_LOOK_HIGH = 1.5      # s
+
+
+def line_t_look(v_ego: float) -> float:
+  return float(np.interp(v_ego, LINE_PRED_V_BP, [LINE_T_LOOK, LINE_T_LOOK_HIGH]))
 # dpcr (owner 2026-11-08 after 0.75 s: "it improved, try B too"): the pose after the delay comes from the commands
 # actually sent during the last LINE_PRED_T (they are still "in the pipe"), not from the arc of the last command:
 # heading psi_i = sum(k_j) v dt, lateral shift = sum(psi_i) v dt. A constant history gives the old arc exactly (and
@@ -378,7 +397,7 @@ class LaneCentering:
     info = self._frame_info(model_v2)
     if info is None or info[0] < float(np.interp(v_ego, LINE_W_LOW_BP, [LINE_MIN_PROB_LOW, LINE_MIN_PROB])):
       return None
-    look = min(max(v_ego * LINE_T_LOOK, LINE_L_RANGE[0]), LINE_L_RANGE[1])
+    look = min(max(v_ego * line_t_look(v_ego), LINE_L_RANGE[0]), LINE_L_RANGE[1])
     xd = v_ego * line_pred_t(v_ego)
     nx, x_last, same_len = info[4:]
     if nx < 4 or x_last < xd + look + LINE_FIT_MARGIN or not same_len:
