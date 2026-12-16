@@ -225,3 +225,79 @@ def test_altis_low_speed_line_is_firm_enough_to_hold_the_car():
     out = _efl.EndForceLimit().update(-2.0, kph / 3.6, False, True)
     assert abs(out - want) < 0.011, (kph, out)
   assert _efl.EndForceLimit().update(-0.30, 2.0 / 3.6, False, True) == -0.30   # a ceiling only: lighter stays lighter
+
+
+# --- the release at the very end (REL_*, owner 2026-12-16) ---
+from dragonpilot.selfdrive.controls.lib.tncr1_long import end_force_limit as _EFL
+
+
+@pytest.fixture(autouse=True)
+def _release_only_in_its_own_tests(request, monkeypatch):
+  """the tests above are about the ceiling / line / settle / hold and call update() without the car's real decel
+  (a_ego defaults to -1.0, i.e. 'stops within 0.6 s' at 2 km/h): the release at the very end is tested below"""
+  if not request.node.name.startswith(('test_release', 'test_no_release')):
+    monkeypatch.setattr(_EFL, 'REL_ENABLED', False)
+
+
+def _stop_run(decel=0.5, v0=6.0 / 3.6, lead_d=4.0, still_after=3.0, plan=None, stall_at=None):
+  """a car slowing at `decel` from v0 on the request plan(v); returns [(t_to_wheel_stop, v, request_in, out)]"""
+  e = _EFL.EndForceLimit(); dt = _EFL.DT_CTRL; v = v0; rows = []; t = 0.0; t_stop = None
+  plan = plan or (lambda v: float(np.interp(v, _EFL.CEIL_BP, _EFL.CEIL_A)))
+  while t_stop is None or t - t_stop < still_after:
+    a = -decel if v > 0 else 0.0
+    if stall_at is not None and v <= stall_at:
+      a = 0.0   # the car does not slow any more
+    still = v <= 0.0
+    out = e.update(plan(v), v, still, True, a, lead_d=lead_d, lead_v=0.0)
+    rows.append((t, v, plan(v), out, still))
+    v = max(v + a * dt, 0.0); t += dt
+    if still and t_stop is None:
+      t_stop = t
+    if stall_at is not None and t > 6.0:
+      break
+  return rows, t_stop
+
+
+def test_release_opens_at_the_lead_time_before_the_wheel_stop_and_not_before():
+  rows, t_stop = _stop_run(decel=0.5)
+  first = next(t for t, v, a, o, s in rows if o > a + 0.02)
+  assert abs((t_stop - first) - _EFL.REL_LEAD_T) < 0.03                 # 0.7 s before the wheels stop
+  before = [(a, o) for t, v, a, o, s in rows if t < first - 1e-9]
+  assert all(abs(o - a) < 0.02 for a, o in before)                      # the force is held as asked until then
+  at_stop = [o for t, v, a, o, s in rows if abs(t - t_stop) < 0.006][0]
+  assert abs(at_stop - _EFL.REL_A) < 1e-6                               # released when the wheels stop
+  # a lighter stop releases at a lower speed (same time before the stop)
+  rows2, t2 = _stop_run(decel=0.3)
+  first2 = next(t for t, v, a, o, s in rows2 if o > a + 0.02)
+  assert abs((t2 - first2) - _EFL.REL_LEAD_T) < 0.03
+
+
+def test_release_only_eases_then_the_end_value_returns_after_the_wheels_stand():
+  rows, t_stop = _stop_run(decel=0.5)
+  moving = [o for t, v, a, o, s in rows if not s]
+  i0 = next(i for i, (t, v, a, o, s) in enumerate(rows) if o > a + 0.02)
+  rel = [o for t, v, a, o, s in rows[i0:] if not s]
+  assert all(b >= a_ - 1e-9 for a_, b in zip(rel, rel[1:]))             # while the wheels turn: never firmer again
+  assert max(moving) <= _EFL.REL_A + 1e-9
+  kept = [o for t, v, a, o, s in rows if s and t - t_stop < _EFL.REL_AFTER_T - 0.06]
+  assert all(abs(o - _EFL.REL_A) < 1e-6 for o in kept)                  # kept REL_AFTER_T after the wheel stop
+  later = [o for t, v, a, o, s in rows if t - t_stop > _EFL.REL_AFTER_T + 0.3]
+  assert later and all(o <= _EFL.END_ACCEL + 1e-6 for o in later)      # then the end value / the hold as before
+  back = [o for t, v, a, o, s in rows if s]
+  assert all(b_ - a_ <= 1e-9 for a_, b_ in zip(back[int(_EFL.REL_AFTER_T / _EFL.DT_CTRL) + 2:], back[int(_EFL.REL_AFTER_T / _EFL.DT_CTRL) + 3:]))
+
+
+def test_no_release_when_short_behind_the_lead_or_switched_off(monkeypatch):
+  rows, _ = _stop_run(decel=0.5, lead_d=2.9)
+  assert all(o <= a + 0.02 for t, v, a, o, s in rows if not s)
+  monkeypatch.setattr(_EFL, 'REL_ENABLED', False)
+  rows, _ = _stop_run(decel=0.5)
+  assert all(o <= max(a, _EFL.END_ACCEL) + 0.02 for t, v, a, o, s in rows)
+
+
+def test_release_is_given_up_when_the_car_does_not_stop():
+  rows, _ = _stop_run(decel=0.5, stall_at=0.6 / 3.6)                    # keeps rolling at 0.6 km/h
+  i0 = next(i for i, (t, v, a, o, s) in enumerate(rows) if o > a + 0.02)
+  t0 = rows[i0][0]
+  late = [(a, o) for t, v, a, o, s in rows if t - t0 > _EFL.REL_MAX_T + 0.3]
+  assert late and all(o <= a + 0.02 for a, o in late)                   # back on the request within REL_MAX_T + a moment

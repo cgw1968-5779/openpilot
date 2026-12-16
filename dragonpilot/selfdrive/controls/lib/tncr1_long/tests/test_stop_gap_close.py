@@ -23,6 +23,9 @@ def gap_close_on(monkeypatch):
   from dragonpilot.selfdrive.controls.lib.tncr1_long import end_force_limit as _efl
   from dragonpilot.selfdrive.controls.lib.tncr1_long.stopping_controller import StoppingController as _SC
   monkeypatch.setattr(_efl, 'END_ACCEL', -0.34)
+  # these tests are about stop_gap_close (out of the dppb chain since 11-21) on tncr's end values: without dppb's
+  # release at the very end (REL_*, 2026-12-16; tested in test_end_force_limit.py)
+  monkeypatch.setattr(_efl, 'REL_ENABLED', False)
   monkeypatch.setattr(_efl, 'CEIL_A', [-0.34, -0.36, -0.37, -0.37, -2.0])
   monkeypatch.setattr(_SC, 'END_LO', -0.34)
   monkeypatch.setattr(_SC, 'END_HI', -0.65)

@@ -161,6 +161,32 @@ def downhill_extra(pitch: float | None, v_ego: float, accel: float) -> float:
     return 0.0
   w = float(np.interp(v_ego, SLOPE_V_BP, SLOPE_V_W)) * float(np.interp(accel, SLOPE_A_BP, SLOPE_A_W))
   return min(SLOPE_GAIN * deg, SLOPE_MAX) * w
+# The release at the very end (dppb, Altis; owner 2026-12-16). Routes 000001fc..00000203 on b14e6e058, 14 system stops,
+# felt decel from the accelerometer (forward axis minus its value at rest): the stops that arrive straight at the stop
+# point ("A", 7) are felt at -0.46..-0.63 in the last half second in 5 of 7 (his single bookmark 09:47:28: -0.46, a nod),
+# those that roll in at ~1.3 km/h ("B", 5; his triple / double / triple bookmarks) at -0.11..-0.26. The request was
+# already down to -0.23..-0.35 for the whole last second of every A stop: the eased end line (-0.65 at 3 km/h ..
+# -0.32 at 0) spreads the release over the last 1.5 s and the car is still at ~-0.5 when the wheels stop.
+# Owner: "the release is not to come earlier - it belongs in the last ~0.2 s of the stop; I have always asked for the
+# very, very end" -> "why not release when the wheel readings are nearly at the stop?" -> "if the release then still
+# has a time gap, let us tune that gap until the brake comes off at exactly the right moment".
+# So: from the wheel speed and the present decel the time to the stop is v / -a; when it is down to REL_LEAD_T (the
+# brake answers ~0.5 s late below 3 km/h, 0.3-0.7 s, so 0.7 s puts the FELT release in the last ~0.2 s) the ceiling
+# opens to REL_A at REL_RATE - one release, at the end. It is kept until REL_AFTER_T after the wheels read 0 (the car
+# really stands 0.2-0.6 s after that reading) and then the end value END_ACCEL is put back at END_FIRM_RATE for the
+# settle and the hold, as before. Not when the dynamic end is holding firmer (the stop is short), not behind a lead
+# closer than REL_GAP_MIN, and given up after REL_MAX_T if the wheels still turn (a car that does not stop).
+# REL_LEAD_T is the number to tune on the road (and REL_A, the depth).
+REL_ENABLED = True
+REL_LEAD_T = 0.7            # s before the predicted wheel stop
+REL_A = -0.15               # m/s^2 the ceiling opens to
+REL_RATE = 2.0              # m/s^3
+REL_V_MAX = 2.5 / 3.6       # m/s: only at the very end
+REL_DECEL_MIN = 0.15        # m/s^2: the car must really be stopping
+REL_AFTER_T = 0.4           # s after the wheels read 0
+REL_MAX_T = 1.0             # s from the release: wheels still turning -> back to the end value
+REL_GAP_MIN = 3.0           # m: a stop that is already ending close gets no release (it would roll ~0.15 m further)
+
 
 class EndForceLimit:
   def __init__(self):
@@ -175,6 +201,10 @@ class EndForceLimit:
     self.holding = False # the dynamic end is holding firmer than the ceiling / line
     self.post_t = None   # time since the first standstill of this stop (None = not stopped yet)
     self.settle = False  # the stop is settling: no firmer than the end value yet
+    self.rel = None      # the release at the very end: None (armed) / 'open' / 'close' / 'used'
+    self.rel_t = 0.0
+    self.rel_still_t = 0.0
+    self.rel_out = 0.0
 
   def update(self, accel: float, v_ego: float, standstill: bool, long_active: bool, a_ego: float = -1.0,
              pitch: float | None = None, lead_d: float | None = None, lead_v: float | None = None) -> float:
@@ -183,6 +213,37 @@ class EndForceLimit:
     if not long_active or accel >= 0.0:
       self.reset()
       return accel
+    limited = self._limited(accel, v_ego, standstill, a_ego, pitch, lead_d, lead_v)
+    return self._release(limited, accel, v_ego, standstill, a_ego, pitch, lead_d)
+
+  def _release(self, limited: float, accel: float, v_ego: float, standstill: bool, a_ego: float, pitch: float | None,
+               lead_d: float | None) -> float:
+    """the release at the very end (REL_*): never firmer than `limited`"""
+    if not REL_ENABLED or self.rel == 'used':
+      return limited
+    if self.rel is None:
+      near = (not standstill and self.post_t is None and 0.0 < v_ego <= REL_V_MAX and a_ego <= -REL_DECEL_MIN
+              and v_ego / -a_ego <= REL_LEAD_T)
+      if not near or self.holding or (lead_d is not None and lead_d < REL_GAP_MIN):
+        return limited
+      self.rel, self.rel_t, self.rel_still_t, self.rel_out = 'open', 0.0, 0.0, limited
+    self.rel_t += DT_CTRL
+    self.rel_still_t = self.rel_still_t + DT_CTRL if standstill else 0.0
+    if self.rel == 'open' and (self.rel_still_t >= REL_AFTER_T or (not standstill and self.rel_t >= REL_MAX_T) or self.holding):
+      self.rel = 'close'
+    if self.rel == 'close':
+      # back to the end value (or to what is asked, if lighter) at END_FIRM_RATE; then the usual settle / hold
+      self.rel_out = max(limited, self.rel_out - END_FIRM_RATE * DT_CTRL)
+      if self.rel_out <= limited + 1e-6:
+        self.rel = 'used'  # once per stop (reset() re-arms it)
+        return limited
+      return self.rel_out
+    target = REL_A - downhill_extra(pitch, v_ego, accel)
+    self.rel_out = max(limited, min(target, self.rel_out + REL_RATE * DT_CTRL))
+    return self.rel_out
+
+  def _limited(self, accel: float, v_ego: float, standstill: bool, a_ego: float = -1.0,
+               pitch: float | None = None, lead_d: float | None = None, lead_v: float | None = None) -> float:
     if standstill and self.post_t is None:
       self.post_t, self.settle = 0.0, True
     if self.post_t is not None:
