@@ -22,7 +22,7 @@ import numpy as np
 
 from openpilot.common.filter_simple import FirstOrderFilter
 
-from dragonpilot.selfdrive.controls.lib.curve_bias_learn import CurveBiasLearner, LEARN_FILE
+from dragonpilot.selfdrive.controls.lib.curve_bias_learn import CurveBiasLearner, LEARN_AY_MAX, LEARN_FILE
 from dragonpilot.selfdrive.controls.lib.lane_choice import LaneChoice
 
 
@@ -492,7 +492,8 @@ class LaneCentering:
     out = 0.0
     if self.last_meas is not None and not lane_changing:
       out = (self.curve_learn.outward(v_ego, self.lane_ks) * float(np.interp(self.lane_k, LEARN_SHIFT_K_BP, [0.0, 1.0]))
-             * float(np.interp(v_ego, LEARN_SHIFT_V_BP, [0.0, 1.0])))
+             * float(np.interp(v_ego, LEARN_SHIFT_V_BP, [0.0, 1.0]))
+             * float(np.interp(v_ego * v_ego * self.lane_k, LEARN_AY_MAX, [1.0, 0.0])))   # not at the steering's limit
     self.learn_shift += (-out * (1.0 if self.lane_ks > 0.0 else -1.0) - self.learn_shift) * min(self.dt / LEARN_SHIFT_TAU, 1.0)
     self.shift += self.learn_shift
     self.k_gate = max(self.lane_k, abs(model_curvature) if model_curvature is not None else 0.0)

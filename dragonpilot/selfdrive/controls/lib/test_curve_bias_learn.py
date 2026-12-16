@@ -185,3 +185,21 @@ def test_the_learner_is_given_the_offset_to_the_unshifted_target():
     LC.apply_lane_centering(lc, 0.002, _lines(0.002), CS, True, 0.002)
   assert lc.learn_shift == pytest.approx(-0.10, abs=1e-3)
   assert seen[-1][0] == pytest.approx(LC.LINE_CENTRE_SHIFT, abs=5e-3)     # on the lane centre: only the Altis's own 5 cm, not 15
+
+
+def test_a_curve_at_the_steering_limit_is_not_learned_from():
+  """2026-12-16 (route 0000020c 15:56:18): R 77 m at 57 km/h, 3.2 m/s^2 - where the car sits there is not the target's doing"""
+  import dragonpilot.selfdrive.controls.lib.curve_bias_learn as L
+  ln = L.CurveBiasLearner(0.01, path=None)
+  v = 57 / 3.6
+  for _ in range(800):                       # 8 s of a curve at 3.2 m/s^2, the car 0.2 m to the inside
+    ln.update(v, 3.2 / v ** 2, (-0.2, 0.0), True, False, False, False)
+  for _ in range(200):
+    ln.update(v, 0.0, (0.0, 0.0), True, False, False, False)
+  assert not np.any(ln.delta['right']) and not np.any(ln.delta['left'])
+  ln = L.CurveBiasLearner(0.01, path=None)
+  for _ in range(800):                       # the same offset in a curve at 1.2 m/s^2 is learned from
+    ln.update(v, 1.2 / v ** 2, (-0.2, 0.0), True, False, False, False)
+  for _ in range(200):
+    ln.update(v, 0.0, (0.0, 0.0), True, False, False, False)
+  assert np.any(ln.delta['right'] > 0.0)

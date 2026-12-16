@@ -58,6 +58,12 @@ LEARN_GAIN = 0.25            # of the curve's mean inside offset, per curve
 LEARN_STEP_MAX = 0.02        # m: the most one curve may move a value
 LEARN_RANGE = [-0.25, 0.25]  # m
 LEARN_SAVE_MIN_T = 20.0      # s between two writes of the file
+# A curve at the steering's limit teaches nothing about the target (owner 2026-12-16, route 0000020c 15:55:03 / 15:56:18:
+# R 90 / 77 m at 53-59 km/h, 2.4-3.2 m/s^2 asked, the torque at 100 % for 0.9 / 1.8 s, the car swinging 60 cm inside
+# and 40 cm outside): where the car sits there is what the motor could not hold, not where the target was. Samples
+# above LEARN_AY_MAX[0] count as "lines not trusted" (so a curve that is mostly that hard is not learned from at all),
+# and lane_centering fades the learned shift out between the two values.
+LEARN_AY_MAX = [1.8, 2.2]    # m/s^2 of the car's own lateral acceleration
 
 LEARN_ON = True
 # the learned table's speed points
@@ -126,7 +132,7 @@ class CurveBiasLearner:
       return
     # a sample counts once it is LEARN_T_TAIL old: what is still waiting when the curve ends is the way out
     e = None
-    if meas is not None and not steering_pressed:
+    if meas is not None and not steering_pressed and v_ego * v_ego * abs(self.k) <= LEARN_AY_MAX[0]:
       e = -(1.0 if side == 'right' else -1.0) * float(meas[0])   # + = the car sits toward the inside
     self.tail.append((v_ego, bool(steering_pressed), e))
     if len(self.tail) > self.n_tail:
