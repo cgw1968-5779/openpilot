@@ -133,8 +133,9 @@ def _lines(k_lane, x_max=150.0):
   from types import SimpleNamespace as N
   x = np.arange(0.0, x_max, 3.0)
   c = k_lane * x ** 2 / 2.0
+  _lines.n = getattr(_lines, 'n', 100) + 1   # its own frameId: the fit is cached per (object, frameId), a freed object's address is reused
   return N(laneLines=[N(x=list(x), y=list(c - 5.25)), N(x=list(x), y=list(c - 1.75)), N(x=list(x), y=list(c + 1.75)), N(x=list(x), y=list(c + 5.25))],
-           laneLineProbs=[0.0, 0.9, 0.9, 0.0], frameId=1, meta=N(laneChangeState=0))
+           laneLineProbs=[0.0, 0.9, 0.9, 0.0], frameId=_lines.n, meta=N(laneChangeState=0))
 
 
 def _settled(lc, md, v, n=400):

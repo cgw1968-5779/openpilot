@@ -182,7 +182,23 @@ SLOPE_A = [-0.32, -0.40, -0.52, -0.65, -0.85, -1.15, -1.40, -1.50, -1.50, -1.60]
 # the slope counted on a decel there that never came: the request went as light as -0.33..-0.55, the car did not slow
 # for 1-2 s, the room ran out and the request had to be put back on (-0.55 -> -1.16 at 4.6 km/h, real -1.29 at 3 km/h).
 SLOPE_DELIVER_V = [1.8 / 3.6, 3.2 / 3.6, 4.0 / 3.6, 5.0 / 3.6, 8.0 / 3.6, 12.5 / 3.6, 20.0 / 3.6, 32.0 / 3.6, 52.0 / 3.6]
-SLOPE_DELIVER_GAIN = [0.94, 0.94, 0.90, 0.88, 0.84, 0.98, 1.10, 1.18, 1.17]
+# 2026-12-16 (owner, route 0000020c 16:04:24-37, cf410e721: "the mid decel is not enough, so the end has to brake
+# harder - tune from the records, do not repeat old mistakes"): a standing car recognised only at 67 m at 58 km/h; the
+# slope asked -2.09 / -2.03 / -2.05 / -2.18 / -2.31 from 58 down to 29 km/h (the car -1.8 .. -2.1) and then -2.56 / -2.60
+# at 21 / 12 km/h (the car -2.5): firmer at the end than in the middle. Cause: the three gains from 20 km/h up
+# (1.10 / 1.18 / 1.17) are the car's answer to the SENT command, but the slope's request passes the send side's
+# delivery map first (sent / asked 0.95 / 0.90 / 0.86 at 20-26 / 26-32 / 32-40 km/h), so the car gives what is ASKED,
+# not 1.1-1.18 x it. Measured on 346 rlog segments (12-02 / 12-06 / 12-16, routes 209 / 20c; standing lead, request
+# steady for 0.5 s, real decel from the speed 0.4 s later, 3182 samples), real / asked: 12-16 km/h 0.99, 16-20 0.95,
+# 20-26 0.97, 26-32 0.98, 32-40 0.97, 40-52 1.03 - the slope counted on 1.06 / 1.11 / 1.13 / 1.14 there. So it believed
+# the stop needed 10-14 % less room above 20 km/h than it does: it began a little late, asked too little in the
+# middle, and the scale k had to grow toward the end. The three gains are now what the car gives for the request
+# (with the offsets: 0.96 / 0.97 / 1.00 at -1.3). Closed loop (stopdb/dsim, full chain): 58 km/h 75 m behind a standing
+# car asked -2.33 / -2.39 / -2.57 / -2.57 / -1.98 at 50 / 40 / 30 / 20 / 12 km/h, now -2.60 / -2.56 / -2.54 / -2.32 / -1.80
+# (3.02 -> 3.24 m, 3.70 -> 3.69 m with another seed); 60 km/h 110 m -1.45 / -1.54 / -1.50 / -1.50 / -1.38 -> -1.58 / -1.58 /
+# -1.43 / -1.33 / -1.18. 133 recorded stops: median gap 3.52 -> 3.49 m, within 3.25-3.75 m 32 -> 35 %, closer than
+# 3.0 m 26 -> 25, the gap moves more than 0.3 m in 4, median firmest decel unchanged. Below 20 km/h nothing changed.
+SLOPE_DELIVER_GAIN = [0.94, 0.94, 0.90, 0.88, 0.84, 0.98, 1.03, 1.02, 1.03]   # 20 / 32 / 52 km/h: 1.10 / 1.18 / 1.17 until 2026-12-16
 # 2026-12-06: the offsets at 1.8-12.5 km/h lost the share that was the brake's release hysteresis (was 0.09, 0.05, 0.20,
 # 0.32, 0.08, 0.16): the send side now makes that up (toyota tncr1_send/brake_onset.py REL_*), so the slope counts
 # with what the car gives after it (refit on 95 stops, claude_work/dppb_1206/pl3.py)

@@ -33,7 +33,8 @@ def _model(offset=0.0, curv=0.0, prob=0.9):
   centre = np.array([offset + 0.5 * curv * x ** 2 for x in X])
   left = SimpleNamespace(x=X, y=list(centre - 1.65))
   right = SimpleNamespace(x=X, y=list(centre + 1.65))
-  return SimpleNamespace(laneLines=[left, left, right, right], laneLineProbs=[prob, prob, prob, prob])
+  _model.n = getattr(_model, 'n', 0) + 1   # its own frameId: the centre fit is cached per (object, frameId) and a freed object's address is reused
+  return SimpleNamespace(laneLines=[left, left, right, right], laneLineProbs=[prob, prob, prob, prob], frameId=_model.n)
 
 
 def _run(lc, md, v, k_model, seconds, lane_changing=False):
