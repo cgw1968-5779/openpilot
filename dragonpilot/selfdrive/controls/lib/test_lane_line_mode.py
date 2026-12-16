@@ -18,7 +18,7 @@ from dragonpilot.selfdrive.controls.lib import lane_centering
 from dragonpilot.selfdrive.controls.lib.lane_centering import LaneCentering, LINE_T_LOOK, LINE_W_MAX, LINE_PRED_T
 
 DT = 0.01
-X = [0., 2., 4., 6., 8., 10., 12., 15., 18., 21., 25., 30., 35., 40., 45., 50., 55., 60., 70., 80.]
+X = [0., 2., 4., 6., 8., 10., 12., 15., 18., 21., 25., 30., 35., 40., 45., 50., 55., 60., 70., 80., 90., 100.]  # the model draws to 192 m; 100 km/h now needs 85 m (LINE_PRED_T_HIGH 1.0)
 
 
 @pytest.fixture(autouse=True)

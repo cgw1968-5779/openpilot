@@ -198,7 +198,22 @@ LINE_PRED_T = 0.60          # s: dppb Altis, measured command -> actual yaw dela
 # weave); below 85 km/h exactly as before. Closed-loop sim on 1c6 segs 14-37 (Altis lag 0.10 + 0.40 s), > 85 km/h:
 # 2-10 s weave straights 8.9 -> 8.4, curves 8.8 -> 8.4 cm; with LINE_OUT_FRAC_V 0 (below) curves outward > 10 cm
 # 18.0 -> 10.1 % of the time.
-LINE_PRED_T_HIGH = 0.80     # s
+# dppb (owner 2026-12-16, route 00000209 segs 10-13, 4 min at 104 km/h hands off: "analyse the left-right sway on the
+# highway straight and find how to stop it"): lane offset std 6-14 cm, 0.1-0.6 Hz swing 18-40 cm, one swing every
+# 6-7.5 s. Cross-spectra against the lane offset at 0.10-0.20 Hz (coherence 0.8-0.9): the command answers the offset
+# with 0.8-1.3 m/s^2 per metre and LEADS the restoring direction by ~76 deg (damping), but command -> the car's real yaw
+# (livePose) takes 1.0-1.2 s (gain 0.8-1.0), i.e. ~57 deg at 0.13 Hz: what the car gets is an almost pure spring,
+# 0.83 m/s^2 per metre with ~19 deg of lead -> natural period 2 pi / sqrt(0.83) = 6.9 s, damping ratio ~0.18. The
+# torque loop follows its (delayed) setpoint well; friction (live 0.14) and the gains are not it.
+# 0.80 under-predicts that delay. Closed-loop perturbation sim with this class on the recorded drive
+# (claude_work/dppb_1216/hs/hsim.py; plant 0.65 s dead time + 0.30 s lag; replay vs recorded p95 0.12e-4), >= 95 km/h,
+# 128 s, 0.1-0.6 Hz sway std / 95 % swing: 0.80 -> 7.3 / 27.8 cm, 1.0 -> 6.1 / 24.2, 1.2 -> 5.5 / 22.5 (1.4: 5.1 but the
+# command gets busier). With 0.45 / 0.85 s dead time 1.0 gives 6.5 / 5.8. 80-95 km/h (258 s incl. routes 1fa / 1fb):
+# 6.1 -> 5.9; curves >= 80 km/h: inside +23.2 -> +23.4 cm. Time beyond 25 cm from the centre: 1.7 -> 1.9 % (1.2: 2.5 %).
+# Tried in the same sim and NOT taken: longer look-ahead 2.0 / 2.25 s (7.6 / 7.7 cm - worse, as on 11-11), line weight
+# 1.0 (7.9), no integrals (7.3), look-ahead 1.5 (7.0), KD 1.5 (7.1), line filter 0.1 s (6.8, jerk +15 %).
+# First step 1.0 (the lower end of the measured delay); the slow drift below 0.1 Hz (half of the total) is not touched.
+LINE_PRED_T_HIGH = 1.00     # s (0.80 until 2026-12-16)
 LINE_PRED_V_BP = [85.0 / 3.6, 100.0 / 3.6]  # m/s: LINE_PRED_T -> LINE_PRED_T_HIGH
 
 
