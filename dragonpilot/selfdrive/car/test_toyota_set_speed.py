@@ -140,25 +140,41 @@ class TestToyotaSoftwareCruise(unittest.TestCase):
     self.step(events=[(ButtonType.decelCruise, False)])
     self.assertEqual(self.helper.v_cruise_cluster_kph, 55.)
 
-  def test_short_minus_never_goes_to_0_only_a_long_press_does(self):
-    # owner 2026-12-16: repeated short - presses only step -5 (down to the PCM's 30) and never reach 0; a long - does
+  def test_a_run_of_short_minus_stops_at_30_and_a_separate_tap_goes_to_0(self):
+    # owner 2026-12-16: repeated short - presses only step -5 and must not end at 0; from 30 a press of its own
+    # (not part of the run) goes straight to 0
     self.engage_with_set()
     seen = []
     for _ in range(25):
       self.tap(ButtonType.decelCruise, hold_frames=3)
+      self.step(n=30)                                                 # taps 0.3 s apart
       seen.append(self.helper.v_cruise_cluster_kph)
     self.assertEqual([x for x in seen if x < 41][:4], [40., 35., 30., 30.])
     self.assertEqual(seen[-1], 30.)
     self.assertGreater(self.helper.v_cruise_kph, 20.)
-    for hold in (20, 50, TOYOTA_VIRTUAL_CRUISE_LONG_PRESS - 5):      # any press shorter than 1 s
-      self.tap(ButtonType.decelCruise, hold_frames=hold)
+    for gap in (60, 100, 140):                                        # still a run: less than 1.5 s after the last one
+      self.step(n=gap - 30 if gap == 60 else gap)
+      self.tap(ButtonType.decelCruise, hold_frames=20)
       self.assertEqual(self.helper.v_cruise_cluster_kph, 30.)
-    self.long_press(ButtonType.decelCruise)
+    self.step(n=160)                                                  # a pause, then one tap of its own
+    self.tap(ButtonType.decelCruise, hold_frames=20)
     self.assertEqual(self.helper.v_cruise_kph, 0.)
     self.assertEqual(self.helper.v_cruise_cluster_kph, 0.)
     self.v_ego_kph = 10.  # rolling: RES/+ from 0 goes straight back to the ceiling
     self.tap(ButtonType.accelCruise)
     self.assertAlmostEqual(self.helper.v_cruise_kph, pcm_ceiling_base_kph(self.cs(), True), delta=0.15)
+
+  def test_one_tap_at_30_goes_to_0_and_a_long_press_from_30_too(self):
+    self.pcm_kph, self.pcm_dial_kph = 26., 30.
+    self.engage_with_set()
+    self.step(n=200)
+    self.tap(ButtonType.decelCruise, hold_frames=20)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
+    self.setUp()
+    self.pcm_kph, self.pcm_dial_kph = 26., 30.
+    self.engage_with_set()
+    self.long_press(ButtonType.decelCruise)
+    self.assertEqual(self.helper.v_cruise_kph, 0.)
 
   def test_set_at_pcm_minimum_mirrors_the_dial(self):
     # PCM SET at dial 30 (canonical 25.7): no 30 km/h canonical floor any more, the HUD shows the dash's 30
