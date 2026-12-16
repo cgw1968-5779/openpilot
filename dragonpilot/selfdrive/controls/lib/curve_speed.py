@@ -29,7 +29,13 @@ not followed by a real curve (>= 1.5 m/s^2 within 8 s) 4 -> 4.
 """
 import numpy as np
 
-LAT_MAX = 2.0            # m/s^2 at the sharpest point ahead (2.5 until 2026-12-16: at the EPS limit, see above)
+# Owner 2026-12-16 evening, after driving the 2.0 (route 0000020d): "I set the entry speed of a curve myself and push it
+# to the limit; the automatic slowing often goes too low - make it smaller, it must not slow too much." Back to 2.5
+# (2.0 for one drive): on 71 min of lateral control at 40 km/h and up the target is below the car's speed 0.77 % of
+# the time (2.0: 1.69 %), asking 3.9 km/h less at the median (2.0: 7.6). The lane lines' curvature stays in use next
+# to the path's; at 2.5 it changes almost nothing (0.76 -> 0.77 %). The 15:56 curve above is then NOT slowed for in
+# time again (replay: 55.9 km/h at the apex, 3.32 m/s^2) - by the owner's choice, he sets that speed himself.
+LAT_MAX = 2.5            # m/s^2 at the sharpest point ahead
 PRE_DECEL = 0.5          # m/s^2: how the curve's speed is carried back to now
 PREVIEW_T = 6.0          # s of the model's path used
 V_ACTIVE = 40.0 / 3.6    # m/s: no curve target below this speed
