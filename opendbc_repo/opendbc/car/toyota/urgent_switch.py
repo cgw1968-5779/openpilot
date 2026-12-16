@@ -36,7 +36,18 @@ GAP = 3.2               # m
 T_REACT = 0.5           # s
 V_ON = 40.0 / 3.6       # m/s
 V_OFF = 20.0 / 3.6      # m/s
-NEED_ON = 2.5           # m/s^2, a moving lead
+# 2026-12-16 (owner, route 0000020d on 1872f1502, bookmark GPS 16:58:56: "a lead braking a little hard like this does not
+# need to set off a heavy brake in my car - loosen the trigger a little"): 48 km/h, 21 m (1.55 s) behind a lead that
+# braked 47 -> 25 km/h in 2 s (aLeadK -2.4 .. -3.15) and went on down to 12 km/h. The need read 2.54 / 3.59 / 3.41 / 2.34
+# (0.5 s apart), the switch came on at the first of them, the plan went -0.4 -> -3.5 within 0.5 s and the car gave -4.25;
+# its gap never got below 11.3 m and it ended 2-3 s behind the lead. The lead's own track, driven with a brake built
+# at 3 m/s^3 to -2.5, keeps 10-12 m: the MPC's own brake is enough for this. NEED_ON 2.5 -> 4.0 for a moving lead
+# (3.0 would still have switched on here, the need peaked at 3.59); a standing lead keeps NEED_ON_STOPPED.
+# Closed loop (hb.py, full chain): 16:58 sent -3.13 -> -2.33, the car -3.86 -> -2.79, build 10 -> 3.3 m/s^3, smallest gap
+# 13.8 -> 8.8 m; 50 km/h 21 m lead -3.0 for 2 s: the car -3.36 -> -2.82. The price is 0.2-0.25 s later on a real
+# emergency: lead -5.0 to a stop from 50 km/h 21 m ends 3.34 -> 2.87 m, 80 km/h 35 m 3.39 -> 2.88 m, 65 km/h 30 m
+# 3.71 -> 3.37 m (lead -3.5: 3.52 -> 3.41 m), 90 km/h 40 m lead -3.0 3.86 -> 3.74 m.
+NEED_ON = 4.0           # m/s^2, a moving lead (2.5 until 2026-12-16)
 NEED_ON_STOPPED = 3.0   # m/s^2, a stopped lead
 NEED_OFF = 1.5          # m/s^2
 LEAD_MOVING_V = 3.0     # m/s
