@@ -435,7 +435,10 @@ def test_altis_slope_smooth_end_does_not_firm_again_when_the_car_gives_less():
     outs.append((v, out))
     # 2026-12-06: the send side makes up the brake release hysteresis now (tncr1_send REL_*), which was that missing
     # half, and the slope tables no longer count it in; what may still be missing is 0.6 here
-    a_car = min(out, 0.0) * (0.6 if 4.5 / 3.6 < v < 8.0 / 3.6 else 0.9)
+    # 2026-12-21: the send side now also makes up the speed-dependent deficit of 0.13-0.15 at 5-8 km/h (LOW_EXTRA) and
+    # the slope counts on the full request there; what is left is the per-stop spread (sd 0.13 of ~0.85: two sd = 0.7,
+    # was 0.6 here)
+    a_car = min(out, 0.0) * (0.7 if 4.5 / 3.6 < v < 8.0 / 3.6 else 0.9)
     v = max(v + a_car * sa.dt, 0.0); d -= v * sa.dt
     if v <= 0.02:
       break

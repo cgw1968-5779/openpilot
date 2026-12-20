@@ -410,7 +410,7 @@ HANDOVER_REQ_W = [0.0, 1.0]
 #   3-2 km/h on target or above. Brake force 650-850 N at 6-4 km/h, below what beats the hybrid creep torque.
 # So a second, low-speed feed-forward: LOW_EXTRA at LOW_EXTRA_V_BP (0.25 at 5-6.5 km/h, gone by 3 km/h, led by about
 # 0.5 km/h for the ~0.3 s actuator lag), added to the hand-over extra, same request gate and rate.
-LOW_EXTRA_V_BP = [3.0 / 3.6, 4.0 / 3.6, 5.0 / 3.6, 6.5 / 3.6, 8.5 / 3.6]  # m/s
+LOW_EXTRA_V_BP = [4.5 / 3.6, 5.2 / 3.6, 6.0 / 3.6, 7.0 / 3.6, 8.5 / 3.6, 10.0 / 3.6]  # m/s (dppb 2026-12-21, see below)
 # tncr (Corolla Cross, owner 2026-10-15 'try A'): the Cross does NOT under-deliver at 4-7 km/h, so this extra was pure
 # over-braking there. Route 0000006b, all 9 engaged stops (request / sent 0x343 / delivered 0.3 s later, m/s^2): at
 # 4-7 km/h sent = request -0.14..-0.20 and delivered = sent (-0.03..-0.12), i.e. delivered = request -0.18..-0.27,
@@ -418,7 +418,28 @@ LOW_EXTRA_V_BP = [3.0 / 3.6, 4.0 / 3.6, 5.0 / 3.6, 6.5 / 3.6, 8.5 / 3.6]  # m/s
 # result was a bump in every stop, even a 3-bookmark one (09:20:54: 10-7 / 7-5 / 3-2 km/h delivered -0.71 / -1.00 /
 # -0.73). The 10-14 km/h hand-over extra above is kept: there the car delivers 0.2 less than sent and lands on the
 # request (+0.03..+0.11). Altis (tnpb3) keeps 0.25.
-LOW_EXTRA = [0.0, 0.0, 0.0, 0.0, 0.0]  # m/s^2 (Altis: [0.0, 0.15, 0.25, 0.25, 0.0])
+# dppb 2026-12-21 (owner, after the 12-20 19:42 / 20:05 bookmarks "why does the stop still jolt" and the numbers: "push
+# the suggested candidate, I decide after trying it"). 333 recorded Altis stops (dppb_1220/cmp an3.py / an6.py), real
+# decel against the command 0.3 s earlier, fitted per speed band as  deficit = c(v) + K x release:
+#   K = 0.17-0.23 in every band from 1.5 to 14 km/h, before and after 12-06 -> REL_K below is right and stays.
+#   c(v) = +0.24 / +0.18 / (+0.13..0.19) / +0.15 / +0.07 / 0.00 / -0.05 at 10 / 8 / 6 / 5 / 4 / 3 / 2 km/h: a part
+#   that depends on the speed alone (not on the motor force inside a band, corr ~0; the same on tnpb and dppb).
+# Zeroing this table on 12-06 ("the old offsets were the release hysteresis in disguise") was therefore half wrong: both
+# exist. Since then nothing covered c(v) below 8 km/h (delivery_trim fades out 15 -> 8 km/h, the hand-over extra above
+# 10 -> 6), so on the 49 stops since 12-06 the car gave +0.12 / +0.13 / +0.19 / +0.06 / 0.00 less than the plan at
+# 8 / 6 / 5 / 4 / 3 km/h: it sags and comes back at 3.5 km/h. That return is the bite - the plan / sent command firms
+# again in only 18 % of those stops (median 0.00) while the real decel does in 95 % (median 0.37).
+# The table is back with the measured values, ending at 4.5 km/h. The earlier Altis values (0.15 at 4 km/h, 0.25 at
+# 5-6.5) were too much low down (real 0.09-0.11 firmer than the plan at 3-4 km/h on tnpb), and a first try ending at
+# 3.8 km/h over-delivered 0.10-0.12 at 4-3.5 km/h in the closed loop. The stop slope counts with the new delivery in
+# the same commit (stop_approach.SLOPE_DELIVER_*). Closed loop (stopdb/dsim full chain, 7 scenarios x 6 seeds, the
+# 12-06 plant / a plant refitted on the 333 stops): gap median 3.46 -> 3.48 / 3.74 -> 3.77 m, inside 3.25-3.75 m
+# 26 -> 26 / 20 -> 19 of 42, real - plan from 8 to 3 km/h +0.16 at most -> within +-0.07, regained decel after the
+# lightest point median 0.28 -> 0.20 / 0.18, no more roll-on. 133 recorded starts: gap change median 0.00 m (5-95 %:
+# -0.21..+0.28), no roll-on; the re-firming of the real decel in the last 2 s does not move (0.37 -> 0.37: the
+# per-stop spread, sd 0.13, makes that by itself). So the systematic half is covered, the random half is not: a trial.
+# The request gate (HANDOVER_REQ_W: none for a request firmer than -1.5) and HANDOVER_RATE apply as before.
+LOW_EXTRA = [0.0, 0.08, 0.13, 0.15, 0.10, 0.0]  # m/s^2 (0 on dppb 12-06..12-21; tnpb Altis: 0.15 / 0.25 / 0.25 at 4 / 5 / 6.5 km/h)
 # dppb 2026-12-06 (owner after the 12-03 16:51 / 12-06 10:55 bookmarks: "if the PCM does it, find the root way to overcome
 # it - stop adding layers that the PCM then overrides"). The Altis's brake has a release hysteresis: for about 3 s after
 # the command was firmer, the car gives LESS than the command by REL_K x (firmest command of the last REL_T s - the

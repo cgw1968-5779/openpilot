@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from opendbc.car.toyota.tncr1_send.brake_onset import (BrakeHandoverFeedforward, HANDOVER_EXTRA_MAX,
                                                        HANDOVER_EXTRA_FRAC, HANDOVER_RATE, PID_BLEED_NEG, PID_BLEED_POS,
-                                                       LOW_EXTRA, REL_K, REL_MAX, REL_RATE, REL_T)
+                                                       LOW_EXTRA, LOW_EXTRA_V_BP, REL_K, REL_MAX, REL_RATE, REL_T)
 
 DT = 0.03
 class TestHandoverFeedforward(unittest.TestCase):
@@ -22,20 +22,28 @@ class TestHandoverFeedforward(unittest.TestCase):
     self.assertAlmostEqual(self.run_steady(-0.5, 12.0).extra, HANDOVER_EXTRA_FRAC * 0.5, places=9)
 
   def test_fades_at_the_edges(self):
-    self.assertAlmostEqual(self.run_steady(-1.0, 8.0).extra, 0.5 * HANDOVER_EXTRA_MAX + 0.25 * LOW_EXTRA[2], places=6)
+    self.assertAlmostEqual(self.run_steady(-1.0, 8.0).extra, 0.5 * HANDOVER_EXTRA_MAX + self.low(8.0), places=6)
     self.assertEqual(self.run_steady(-1.0, 2.5).extra, 0.0)
     self.assertEqual(self.run_steady(-1.0, 20.0).extra, 0.0)
     self.assertEqual(self.run_steady(-0.25, 12.0).extra, 0.0)
 
+  @staticmethod
+  def low(v_kph):
+    import numpy as np
+    return float(np.interp(v_kph / 3.6, LOW_EXTRA_V_BP, LOW_EXTRA))
+
   def test_low_speed_extra(self):
-    # route 0000011c 00:19:10: asked -0.67 at 5-4 km/h, the car gave -0.28
-    # tncr (Corolla Cross): LOW_EXTRA is zero - route 0000006b showed the Cross delivers the sent command at 4-7 km/h
-    self.assertAlmostEqual(self.run_steady(-0.67, 5.0).extra, LOW_EXTRA[2], places=6)
-    self.assertAlmostEqual(self.run_steady(-0.67, 6.0).extra, LOW_EXTRA[2], places=6)
-    self.assertAlmostEqual(self.run_steady(-0.62, 4.0).extra, LOW_EXTRA[1], places=6)
-    self.assertEqual(self.run_steady(-0.6, 3.0).extra, 0.0)   # the last km/h already brakes on target
-    self.assertEqual(self.run_steady(-0.25, 5.0).extra, 0.0)  # not for a request lighter than HANDOVER_MIN_REQUEST
-    self.assertEqual(self.run_steady(-1.5, 5.0).extra, 0.0)   # nor for a firm one
+    # dppb 2026-12-21: the speed-dependent part of the Altis's deficit (333 stops), 0.13-0.15 at 6-7 km/h, none from 4.5 km/h down
+    self.assertAlmostEqual(self.run_steady(-0.67, 6.0).extra, 0.13, places=6)
+    self.assertAlmostEqual(self.run_steady(-0.67, 7.0).extra, 0.15 + 0.25 * min(HANDOVER_EXTRA_MAX, HANDOVER_EXTRA_FRAC * 0.67), places=6)
+    self.assertAlmostEqual(self.run_steady(-0.67, 5.0).extra, self.low(5.0), places=6)
+    self.assertTrue(0.04 < self.low(5.0) < 0.08)
+    self.assertEqual(self.run_steady(-0.62, 4.5).extra, 0.0)   # from 4.5 km/h down the car gives what is sent: nothing is added
+    self.assertEqual(self.run_steady(-0.62, 4.0).extra, 0.0)
+    self.assertEqual(self.run_steady(-0.6, 3.0).extra, 0.0)
+    self.assertEqual(self.run_steady(-0.25, 6.0).extra, 0.0)  # not for a request lighter than HANDOVER_MIN_REQUEST
+    self.assertEqual(self.run_steady(-1.5, 6.0).extra, 0.0)   # nor for a firm one
+    self.assertLessEqual(max(LOW_EXTRA), 0.15)
 
   def test_fades_out_for_a_firm_request(self):
     self.assertEqual(self.run_steady(-1.5, 12.0).extra, 0.0)   # 0000010d: at -1.46 the car delivered -1.72

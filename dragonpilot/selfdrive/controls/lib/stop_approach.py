@@ -198,11 +198,17 @@ SLOPE_DELIVER_V = [1.8 / 3.6, 3.2 / 3.6, 4.0 / 3.6, 5.0 / 3.6, 8.0 / 3.6, 12.5 /
 # (3.02 -> 3.24 m, 3.70 -> 3.69 m with another seed); 60 km/h 110 m -1.45 / -1.54 / -1.50 / -1.50 / -1.38 -> -1.58 / -1.58 /
 # -1.43 / -1.33 / -1.18. 133 recorded stops: median gap 3.52 -> 3.49 m, within 3.25-3.75 m 32 -> 35 %, closer than
 # 3.0 m 26 -> 25, the gap moves more than 0.3 m in 4, median firmest decel unchanged. Below 20 km/h nothing changed.
-SLOPE_DELIVER_GAIN = [0.94, 0.94, 0.90, 0.88, 0.84, 0.98, 1.03, 1.02, 1.03]   # 20 / 32 / 52 km/h: 1.10 / 1.18 / 1.17 until 2026-12-16
+# 2026-12-21: at 4 / 5 / 8 km/h the car now gives the request (gain 0.90 / 0.88 / 0.84 -> 0.95 / 1.0 / 1.0, offsets below
+# -> 0): the send side makes up the speed-dependent deficit there (toyota tncr1_send/brake_onset.py LOW_EXTRA, same
+# commit, with the data), so the slope must not count on a shortfall that no longer comes. Without this the stop gets
+# longer (133 recorded starts, full chain: inside 3.25-3.75 m 46 -> 38 %, with it 46 -> 47 %). The price: the slope
+# has less in hand if a stop still under-delivers - it stays free of re-firming down to 70 % of the request between
+# 8 and 4.5 km/h (was 60 %); at 60 % it now firms 0.17 again (per-stop spread of the deficit: sd 0.13 at ~-0.85).
+SLOPE_DELIVER_GAIN = [0.94, 0.94, 0.95, 1.0, 1.0, 0.98, 1.03, 1.02, 1.03]   # 20 / 32 / 52 km/h: 1.10 / 1.18 / 1.17 until 2026-12-16
 # 2026-12-06: the offsets at 1.8-12.5 km/h lost the share that was the brake's release hysteresis (was 0.09, 0.05, 0.20,
 # 0.32, 0.08, 0.16): the send side now makes that up (toyota tncr1_send/brake_onset.py REL_*), so the slope counts
 # with what the car gives after it (refit on 95 stops, claude_work/dppb_1206/pl3.py)
-SLOPE_DELIVER_OFF = [0.05, -0.06, -0.03, 0.02, -0.08, 0.05, 0.09, 0.06, 0.04]
+SLOPE_DELIVER_OFF = [0.05, -0.06, 0.0, 0.0, 0.0, 0.05, 0.09, 0.06, 0.04]   # 4 / 5 / 8 km/h: -0.03 / 0.02 / -0.08 until 2026-12-21
 SLOPE_START = 0.90      # the stop begins once the room is down to the slope's own distance / this
 SLOPE_K = [0.3, 2.5]    # the slope is scaled within this (1.5 until 11-21: the depth is limited by SLOPE_A_MAX now)
 SLOPE_W_V = [1.0 / 3.6, 3.0 / 3.6]  # m/s: firmer scaling to 3 km/h, none below 1 - bounded by SLOPE_ENV at every speed
