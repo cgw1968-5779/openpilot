@@ -213,7 +213,7 @@ class HomeLayout(Widget):
 
   def _refresh(self):
     self._version_text = self._get_version_text()
-    update_available = self.update_alert.refresh()
+    update_available = self.update_alert.refresh() and False  # dragonpilot hook: no update prompt / button on the home screen (owner: a mistaken tap restarts the device); tn_autoupdate installs
     alert_count = self.offroad_alert.refresh()
     alerts_present = alert_count > 0
 
