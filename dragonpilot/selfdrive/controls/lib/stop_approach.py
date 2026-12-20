@@ -205,11 +205,7 @@ SLOPE_DELIVER_GAIN = [0.94, 0.94, 0.90, 0.88, 0.84, 0.98, 1.03, 1.02, 1.03]   # 
 SLOPE_DELIVER_OFF = [0.05, -0.06, -0.03, 0.02, -0.08, 0.05, 0.09, 0.06, 0.04]
 SLOPE_START = 0.90      # the stop begins once the room is down to the slope's own distance / this
 SLOPE_K = [0.3, 2.5]    # the slope is scaled within this (1.5 until 11-21: the depth is limited by SLOPE_A_MAX now)
-# 2026-12-20 (owner on 09:59:17, route 00000210: "from the heavy brake to the very end it felt as if it was suddenly let
-# go"; after the reverted trial 9e5980976: "only a very local, very small touch"): the firmer scale starts to come out
-# at 5 km/h instead of 3. For that stop (scale ~1.6): -1.20 / -1.04 / -0.68 at 4 / 3 / 2 km/h -> -1.09 / -0.85 / -0.60;
-# 5 km/h and above and 1 km/h and below as before. A stop that is not scaled firmer does not pass through this.
-SLOPE_W_V = [1.0 / 3.6, 5.0 / 3.6]  # m/s: firmer scaling to 5 km/h (3 until 2026-12-20), none below 1 - bounded by SLOPE_ENV at every speed
+SLOPE_W_V = [1.0 / 3.6, 3.0 / 3.6]  # m/s: firmer scaling to 3 km/h, none below 1 - bounded by SLOPE_ENV at every speed
 SLOPE_W_V_LIGHT = [1.0 / 3.6, 2.5 / 3.6]  # m/s: lighter scaling fades out below 2.5 km/h (to 1.5 km/h it let the car creep 4 s on -0.19)
 SLOPE_LAG = 0.15        # s of travel before a change is felt
 # owner 2026-11-21: "the mid decel must be allowed up to -2.6, the first part light as before. What makes a brake
