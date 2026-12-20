@@ -250,71 +250,6 @@ def slope_k(v_ego, d_rel):
   return slope_distance(v_ego) / max(d_rel - STOP_GAP - v_ego * SLOPE_LAG, 0.3)
 
 
-# dppb (Altis), owner 2026-12-20 on 09:59:17 (route 00000210, 16f3e19, one bookmark): "no jolt at the stop, but from the
-# rather heavy brake to the very end it felt as if it was suddenly let go. If 10 km/h is still -1.0 and 2 km/h -0.3, the
-# values in between should not be the straight line but a little above it; 2 to 0 km/h stays as it is." The lead braked
-# at -2.3 from 54 km/h 22 m ahead; the slope was scaled k ~ 1.75 and, because a firmer scale is kept in full down to
-# 3 km/h (SLOPE_W_V), sent -1.98 / -1.67 / -1.55 / -1.45 at 12 / 8 / 6 / 4.3 km/h and then -1.05 / -0.69 / -0.46 at
-# 3 / 2 / 1.4 km/h: -1.45 -> -0.46 within 0.9 s (1.1 m/s^3) at walking pace. The Altis brake, released that fast, let
-# go: the car went from 1.0 back to 2.0 km/h and rolled from 3.4 m to 2.2 m.
-# A release that is even in TIME is not a straight line over speed (da/dt = a * da/dv): it holds more in the middle and
-# comes off progressively. So when the stop is short (scale above HARD_FADE_K[0]) the firmer scale no longer ends at
-# 3 km/h but is taken out gradually from HARD_FADE_V down to SLOPE_W_V[0], the more of that range the shorter the stop
-# (HARD_FADE_K), and the scale itself is solved for THAT shape (slope_k_hard), so what the low speeds no longer carry
-# is asked in the middle from the start instead of being found missing at the end. Up to HARD_FADE_K[0] (every
-# ordinary stop) nothing changes; the last 2 km/h and the bounds (SLOPE_ENV_*) are as they were.
-HARD_FADE_K = [1.2, 1.6]       # scale: the old fade (3 km/h) -> the whole range
-HARD_FADE_V = 10.0 / 3.6       # m/s: where the firmer scale starts to come out for a short stop
-# After a firm brake the Altis gives less than the steady fit while the request is eased (95 stops, dppb_1206 fit5:
-# about 0.23 x (firmest request - the request now) below ~11 km/h). 09:59:17: firmest -2.7, at 7.6 / 6.1 / 5.4 km/h the
-# plan asked -1.46 / -1.42 / -1.36 and the car gave -1.24 / -0.99 / -1.02 - 0.2-0.4 short, so the room ran out at walking
-# pace and the scale had to stay up to the end. The short-stop distance counts with it, so the middle is asked firmer
-# from the start and the low end can come off as planned.
-# ... and below HARD_FADE_V the scale of a short stop only comes down (owner's rule: no firming by distance at walking
-# pace). Closed loop (stopdb/dsim, lead braking -2.5 from 40 km/h, weak brake): at 5 km/h the car gave less than asked,
-# the scale went 1.25 -> 1.99 -> 2.5 between 5.2 and 3.1 km/h and the request -1.08 -> -1.40 -> -0.52 within 1.2 s. A
-# stop that would really end inside HARD_MIN_GAP is still braked for (the constant decel that stops there).
-HARD_MIN_GAP = 2.0             # m
-HARD_HYST_V = [1.6 / 3.6, 9.0 / 3.6, 11.0 / 3.6, 16.0 / 3.6]
-HARD_HYST_K = [0.30, 0.30, 0.30, 0.0]
-
-
-def hard_fade_top(k):
-  return float(np.interp(k, HARD_FADE_K, [SLOPE_W_V[1], HARD_FADE_V]))
-
-
-def hard_w(v, k):
-  """share of the firmer scale applied at speed v for scale k (k above HARD_FADE_K[0])"""
-  return np.clip((v - SLOPE_W_V[0]) / (hard_fade_top(k) - SLOPE_W_V[0]), 0.0, 1.0)
-
-
-def slope_distance_hard(v_from, k, firmest=0.0, hard=False):
-  """distance the short-stop shape takes from v_from to rest; firmest = the firmest request of this stop so far (>= 0),
-  hard = the hard bound applies (as in update(): by the plain ratio, not by this scale)"""
-  vs = np.linspace(0.0, max(v_from, 0.0), 81)
-  a = -np.interp(vs, SLOPE_V, SLOPE_A) * (1.0 + (k - 1.0) * hard_w(vs, k))
-  a = np.minimum(a, -np.interp(vs, SLOPE_ENV_V, SLOPE_ENV_HARD_A if hard else SLOPE_ENV_A))
-  peak = max(firmest, float(a[-1]))
-  real = a * np.interp(vs, SLOPE_DELIVER_V, SLOPE_DELIVER_GAIN) - np.interp(vs, SLOPE_DELIVER_V, SLOPE_DELIVER_OFF)
-  real = np.maximum(real - np.interp(vs, HARD_HYST_V, HARD_HYST_K) * np.maximum(peak - a, 0.0), 0.1)
-  return float(np.sum((vs[1:] ** 2 - vs[:-1] ** 2) / (real[1:] + real[:-1])))
-
-
-def slope_k_hard(v_ego, d_rel, firmest=0.0, hard=False):
-  """the scale that makes the short-stop shape end at STOP_GAP from here (at least HARD_FADE_K[0], at most SLOPE_K[1])"""
-  room = max(d_rel - STOP_GAP - v_ego * SLOPE_LAG, 0.3)
-  lo, hi = HARD_FADE_K[0], SLOPE_K[1]
-  if slope_distance_hard(v_ego, hi, firmest, hard) >= room:
-    return hi
-  for _ in range(12):
-    mid = 0.5 * (lo + hi)
-    if slope_distance_hard(v_ego, mid, firmest, hard) > room:
-      lo = mid
-    else:
-      hi = mid
-  return hi
-
-
 def _stop_point(lead, latched):
   """the distance at which a slow lead braking to a stop will stand still, or None"""
   a = -float(getattr(lead, 'aLeadK', 0.0))
@@ -369,8 +304,6 @@ class StopApproach:
     self.a = 0.0
     self.still_t = 0.0
     self.k_f = None           # slope: the filtered scale
-    self.firmest = 0.0        # slope: the firmest request of this stop so far (m/s^2, >= 0)
-    self.k_low = None         # slope: the scale when the car came below HARD_FADE_V, then the lowest since
     self.eased = False        # slope: the request has begun to ease toward the stop (no firming again)
     self.short = 0.0          # extra on the end line while the stop would end short (10-5 km/h)
     self.wait_a = WAIT_ACCEL  # experimental WAIT lift (follows the car's real decel)
@@ -433,8 +366,6 @@ class StopApproach:
         self.phase = 'release'   # on the slope from here to the stop
         self.eased = False
         self.k_f = None
-        self.firmest = max(-self.a, 0.0)
-        self.k_low = None
     elif self.phase == 'wait' and need_pre >= START_NEED:
       self.phase = 'brake'
 
@@ -443,24 +374,15 @@ class StopApproach:
     elif SLOPE_ENABLED and self.phase == 'release':
       shape = float(np.interp(v_ego, SLOPE_V, SLOPE_A))
       k_raw = slope_k(v_ego, lead.dRel)
-      self.firmest = max(self.firmest, -self.a)
-      k = float(np.clip(slope_k_hard(v_ego, lead.dRel, self.firmest, k_raw >= SLOPE_K_HARD) if k_raw > HARD_FADE_K[0] else k_raw,
-                        SLOPE_K[0] if v_ego > SLOPE_EASED_V else SLOPE_K_LIGHT_LOW, SLOPE_K[1]))
-      if v_ego < HARD_FADE_V and self.k_low is not None and k > HARD_FADE_K[0]:
-        k = max(min(k, self.k_low), HARD_FADE_K[0])   # below 10 km/h a short stop's scale only comes down
-      self.k_low = k if v_ego >= HARD_FADE_V or self.k_low is None else min(self.k_low, max(k, HARD_FADE_K[0]))
+      k = float(np.clip(k_raw, SLOPE_K[0] if v_ego > SLOPE_EASED_V else SLOPE_K_LIGHT_LOW, SLOPE_K[1]))
       # the scale itself moves slowly: a heavy part is taken back gradually and a light part is brought up to meet it
       self.k_f = k if self.k_f is None else self.k_f + (k - self.k_f) * min(self.dt / max(SLOPE_K_TAU, self.dt), 1.0)
       k = self.k_f
       w = float(np.interp(v_ego, SLOPE_W_V if k > 1.0 else SLOPE_W_V_LIGHT, [0.0, 1.0]))  # firmer: never in the last km/h
-      if k > HARD_FADE_K[0]:
-        w = float(hard_w(v_ego, k))  # a short stop: the firmer scale comes out gradually from 10 km/h, not at 3
       # a stop that is really short (the room a third less than the slope needs) may use the hard bound - a late cut-in
       # or a late engagement is not a comfort stop
       env = SLOPE_ENV_HARD_A if k_raw >= SLOPE_K_HARD else SLOPE_ENV_A
       target = max(shape * (1.0 + (k - 1.0) * w), float(np.interp(v_ego, SLOPE_ENV_V, env)))
-      if k_raw > HARD_FADE_K[0] and v_ego < HARD_FADE_V:
-        target = min(target, -v_ego ** 2 / (2.0 * max(lead.dRel - HARD_MIN_GAP, 0.3)))  # never into HARD_MIN_GAP
       if v_ego < SLOPE_EASED_V and target > self.a + SLOPE_EASED_D:
         self.eased = True              # the end has begun
       if self.eased and k_raw < SLOPE_K_REFIRM:
